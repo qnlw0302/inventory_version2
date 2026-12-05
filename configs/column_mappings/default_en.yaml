@@ -1,0 +1,90 @@
+# Standard English column mapping (identity mapping for template files)
+products:
+  sku: sku
+  name: name
+  category: category
+  cost: cost
+  price: price
+  lead_time_days: lead_time_days
+  pack_size: pack_size
+  moq: moq
+  successor_of: successor_of
+  is_active: is_active
+  is_purchasable: is_purchasable
+  is_sellable: is_sellable
+  bundle_type: bundle_type
+
+product_barcodes:
+  barcode: barcode
+  sku: sku
+  is_primary: is_primary
+
+sku_mapping:
+  raw_code: raw_code
+  sku: sku
+  source_system: source_system
+
+bundle_components:
+  bundle_sku: bundle_sku
+  component_sku: component_sku
+  quantity: quantity
+  is_primary_source: is_primary_source
+
+sales:
+  date: date
+  sku: sku
+  store_id: store_id
+  quantity: quantity
+  price: price
+  is_return: is_return
+  is_resalable: is_resalable
+  is_gift: is_gift
+  is_bulk_order: is_bulk_order
+  promo_id: promo_id
+
+inventory_ledger:
+  event_id: event_id
+  timestamp: timestamp
+  sku: sku
+  store_id: store_id
+  quantity_change: quantity_change
+  reason: reason
+  operator: operator
+  ref_id: ref_id
+
+purchase_orders:
+  po_id: po_id
+  sku: sku
+  store_id: store_id
+  quantity: quantity
+  order_date: order_date
+  expected_arrival_date: expected_arrival_date
+  actual_arrival_date: actual_arrival_date
+  status: status
+
+calendar:
+  date: date
+  holiday_name: holiday_name
+  is_holiday: is_holiday
+  is_makeup_workday: is_makeup_workday
+  event_name: event_name
+
+promotions:
+  promo_id: promo_id
+  name: name
+  start_date: start_date
+  end_date: end_date
+  promo_type: promo_type
+  discount_rate: discount_rate
+  special_price: special_price
+  threshold_amount: threshold_amount
+  save_amount: save_amount
+  gift_sku: gift_sku
+  gift_qty: gift_qty
+  source: source
+  is_confirmed: is_confirmed
+
+promotion_scopes:
+  promo_id: promo_id
+  scope_type: scope_type
+  scope_value: scope_value

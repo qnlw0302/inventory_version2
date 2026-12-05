@@ -1,0 +1,90 @@
+# Example Chinese POS/ERP export column mapping
+products:
+  货号: sku
+  品名: name
+  品类: category
+  进货价: cost
+  零售价: price
+  交期天数: lead_time_days
+  箱规: pack_size
+  起订量: moq
+  替代旧货号: successor_of
+  是否在售: is_active
+  可采购: is_purchasable
+  可单独销售: is_sellable
+  套装类型: bundle_type
+
+product_barcodes:
+  条码: barcode
+  货号: sku
+  主条码: is_primary
+
+sku_mapping:
+  原始编码: raw_code
+  标准货号: sku
+  来源系统: source_system
+
+bundle_components:
+  套装货号: bundle_sku
+  单品货号: component_sku
+  数量: quantity
+  主拆套来源: is_primary_source
+
+sales:
+  销售日期: date
+  货号: sku
+  门店编码: store_id
+  销售数量: quantity
+  成交单价: price
+  是否退货: is_return
+  退货可二次销售: is_resalable
+  是否赠品: is_gift
+  是否团购大单: is_bulk_order
+  促销编号: promo_id
+
+inventory_ledger:
+  流水号: event_id
+  变动时间: timestamp
+  货号: sku
+  门店编码: store_id
+  变动数量: quantity_change
+  变动原因: reason
+  操作人: operator
+  关联单号: ref_id
+
+purchase_orders:
+  采购单号: po_id
+  货号: sku
+  门店编码: store_id
+  采购数量: quantity
+  下单日期: order_date
+  预计到货日期: expected_arrival_date
+  实际到货日期: actual_arrival_date
+  单据状态: status
+
+calendar:
+  日期: date
+  节假日名称: holiday_name
+  是否节假日: is_holiday
+  是否调休工作日: is_makeup_workday
+  活动名称: event_name
+
+promotions:
+  促销编号: promo_id
+  促销名称: name
+  开始日期: start_date
+  结束日期: end_date
+  促销类型: promo_type
+  折扣率: discount_rate
+  特价: special_price
+  满额门槛: threshold_amount
+  满减金额: save_amount
+  赠品货号: gift_sku
+  赠品数量: gift_qty
+  来源: source
+  已确认: is_confirmed
+
+promotion_scopes:
+  促销编号: promo_id
+  适用范围类型: scope_type
+  适用范围值: scope_value
