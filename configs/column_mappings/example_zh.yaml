@@ -36,9 +36,11 @@ sales:
   门店编码: store_id
   销售数量: quantity
   成交单价: price
+  折扣率: discount_rate
   是否退货: is_return
   退货可二次销售: is_resalable
   是否赠品: is_gift
+  是否未标价: is_unpriced
   是否团购大单: is_bulk_order
   促销编号: promo_id
 

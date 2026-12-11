@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import pandas as pd
 
@@ -16,6 +17,7 @@ from replenish.data.base import DataSource
 from replenish.data.cleaning import impute_stockout_days, prepare_daily_demand_panel
 from replenish.data.file_adapter import FileDataSource
 from replenish.data.m5_adapter import M5DataSource
+from replenish.data.pos_sales_adapter import PosFoodRules, PosSalesDataSource
 from replenish.data.quality import generate_data_quality_report
 from replenish.domain.dto import DataQualityReport, UnifiedDataset
 from replenish.domain.enums import PromoScopeType
@@ -96,18 +98,24 @@ def _apply_dataset_sku_mapping(
         promotion_scopes=scopes_mapped,
         source_name=dataset.source_name,
         is_synthetic=dataset.is_synthetic,
+        food=dataset.food,
         extra_features=dataset.extra_features,
     )
     return validate_unified_dataset(updated), applied
 
 
 def save_prepared_dataset(result: PreparedDatasetResult, output_dir: Path | str) -> Path:
-    """Persist unified tables, demand panel, extra features, and quality report as Parquet/JSON."""
+    """Persist unified tables, optional ``food`` table, demand panel, extra features, and quality report."""
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
 
     for table_name, df in result.dataset.tables().items():
         df.to_parquet(out / f"{table_name}.parquet", index=False)
+
+    has_food = result.dataset.food is not None
+    if has_food:
+        assert result.dataset.food is not None
+        result.dataset.food.to_parquet(out / "food.parquet", index=False)
 
     result.demand_panel.to_parquet(out / "demand_panel.parquet", index=False)
 
@@ -120,6 +128,7 @@ def save_prepared_dataset(result: PreparedDatasetResult, output_dir: Path | str)
     meta = {
         "source_name": result.dataset.source_name,
         "is_synthetic": result.dataset.is_synthetic,
+        "has_food": has_food,
         "extra_feature_names": sorted(result.dataset.extra_features.keys()),
         "applied_sku_mappings": result.applied_sku_mappings,
     }
@@ -137,6 +146,9 @@ def load_prepared_dataset(input_dir: Path | str) -> tuple[UnifiedDataset, pd.Dat
     in_dir = Path(input_dir)
     meta = json.loads((in_dir / "dataset_meta.json").read_text(encoding="utf-8"))
     tables = {name: pd.read_parquet(in_dir / f"{name}.parquet") for name in TABLE_SCHEMAS}
+
+    food_path = in_dir / "food.parquet"
+    food_df = pd.read_parquet(food_path) if (meta.get("has_food") and food_path.exists()) else None
 
     extra_features: dict[str, pd.DataFrame] = {}
     extra_dir = in_dir / "extra_features"
@@ -159,6 +171,7 @@ def load_prepared_dataset(input_dir: Path | str) -> tuple[UnifiedDataset, pd.Dat
             promotion_scopes=tables["promotion_scopes"],
             source_name=str(meta["source_name"]),
             is_synthetic=bool(meta["is_synthetic"]),
+            food=food_df,
             extra_features=extra_features,
         )
     )
@@ -251,3 +264,28 @@ def import_real_files(
         source_system=source_system,
         save_dir=save_dir,
     )
+
+
+def import_pos_sales(
+    *,
+    data_dir: Path | str | None = None,
+    file_paths: list[Path | str] | None = None,
+    rules_path: Path | str | None = None,
+    rules: PosFoodRules | None = None,
+    store_id: str | None = None,
+    blank_received_policy: Literal["unpriced", "gift"] | None = None,
+    config: AppConfig | None = None,
+    save_dir: Path | str | None = None,
+) -> PreparedDatasetResult:
+    """Convenience entry point for real Chinese POS Excel exports (rejects synthetic data)."""
+    cfg = config or AppConfig()
+    source = PosSalesDataSource(
+        data_dir=data_dir,
+        file_paths=file_paths,
+        config=cfg,
+        rules_path=rules_path,
+        rules=rules,
+        store_id=store_id,
+        blank_received_policy=blank_received_policy,
+    )
+    return import_from_source(source, config=cfg, allow_synthetic=False, save_dir=save_dir)

@@ -260,9 +260,11 @@ class M5DataSource:
                     "store_id": launched["store_id"].astype(str),
                     "quantity": launched["quantity"].astype(float),
                     "price": launched["sell_price"].astype(float),
+                    "discount_rate": None,
                     "is_return": False,
                     "is_resalable": False,
                     "is_gift": False,
+                    "is_unpriced": False,
                     "is_bulk_order": False,
                     "promo_id": None,
                 }

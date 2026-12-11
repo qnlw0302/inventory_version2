@@ -104,10 +104,16 @@ def prepare_daily_demand_panel(
     if training_sales.empty:
         return empty_panel
 
-    # Daily aggregated sales & average realized selling price
+    # Daily aggregated sales & average realized selling price (treat unpriced rows' 0 price as NaN
+    # so ffill/bfill/list-price supplies a clean price feature while preserving unpriced quantities).
+    ts_agg = training_sales.copy()
+    if "is_unpriced" in ts_agg.columns:
+        ts_agg["_paid_price"] = ts_agg["price"].where(~ts_agg["is_unpriced"].astype(bool), float("nan"))
+    else:
+        ts_agg["_paid_price"] = ts_agg["price"]
     daily = (
-        training_sales.groupby(["store_id", "sku", "date"], as_index=False)
-        .agg(quantity=("quantity", "sum"), price=("price", "mean"))
+        ts_agg.groupby(["store_id", "sku", "date"], as_index=False)
+        .agg(quantity=("quantity", "sum"), price=("_paid_price", "mean"))
     )
 
     # Determine each (store_id, sku)'s start date (respecting newly launched SKUs)

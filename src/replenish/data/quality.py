@@ -88,13 +88,34 @@ def detect_suspected_promotions(
     drop_threshold: float = 0.05,
     rolling_weeks: int = 8,
 ) -> list[dict[str, Any]]:
-    """Infer suspected historical promotions from actual selling price drops not already covered."""
+    """Infer suspected historical promotions from price drops on SKU-days WITHOUT recorded discounts.
+
+    Excludes ``is_return``, ``is_gift``, ``is_unpriced`` (zero-price) rows, and skips
+    any ``(store_id, sku, date)`` that already has a recorded ``discount_rate`` so
+    recorded POS discounts are not re-detected as inferred price drops. Flag-only.
+    """
     if sales.empty:
         return []
 
-    non_return = sales.loc[(~sales["is_return"]) & (~sales["is_gift"]) & (sales["price"] > 0)].copy()
+    unpriced_mask = (
+        sales["is_unpriced"].astype(bool)
+        if "is_unpriced" in sales.columns
+        else pd.Series(False, index=sales.index)
+    )
+    non_return = sales.loc[
+        (~sales["is_return"]) & (~sales["is_gift"]) & (~unpriced_mask) & (sales["price"] > 0)
+    ].copy()
     if non_return.empty:
         return []
+
+    non_return["date"] = pd.to_datetime(non_return["date"]).dt.normalize()
+
+    # Track SKU-days that already carry an explicit recorded discount_rate
+    recorded_discount_keys: set[tuple[str, str, pd.Timestamp]] = set()
+    if "discount_rate" in non_return.columns:
+        rec = non_return.loc[non_return["discount_rate"].notna()]
+        for row in rec[["store_id", "sku", "date"]].drop_duplicates().itertuples(index=False):
+            recorded_discount_keys.add((str(row.store_id), str(row.sku), pd.Timestamp(row.date)))
 
     daily_price = (
         non_return.groupby(["store_id", "sku", "date"], as_index=False)["price"]
@@ -109,6 +130,7 @@ def detect_suspected_promotions(
         is_confirmed=False,
         id_prefix="SUSP_PROMO",
         name_prefix="Suspected Promotion",
+        exclude_sku_dates=recorded_discount_keys or None,
     )
     if inferred_promos.empty:
         return []
@@ -427,7 +449,24 @@ def generate_data_quality_report(
             )
         )
 
-    # 7. Suspected promotions from price drops (FLAG ONLY)
+    # 7. Suspected promotions from price drops on non-recorded-discount SKU-days (FLAG ONLY)
+    if not dataset.sales.empty and "discount_rate" in dataset.sales.columns:
+        rec_disc_count = int(dataset.sales["discount_rate"].notna().sum())
+        if rec_disc_count > 0:
+            issues.append(
+                DataQualityIssue(
+                    code="recorded_discounts_present",
+                    severity=IssueSeverity.INFO,
+                    table="sales",
+                    message=(
+                        f"Found {rec_disc_count} sales row(s) with explicit recorded discount_rate "
+                        "(excluded from price-drop promo inference; awaiting store-owner "
+                        "classification into promotions vs. member/staff pricing)."
+                    ),
+                    count=rec_disc_count,
+                )
+            )
+
     suspected_promos = detect_suspected_promotions(
         sales=dataset.sales,
         products=dataset.products,
@@ -443,13 +482,51 @@ def generate_data_quality_report(
                 severity=IssueSeverity.WARNING,
                 table="promotions",
                 message=(
-                    f"Inferred {len(suspected_promos)} suspected promotion(s) from sales price "
-                    "drops for merchant confirmation (NOT auto-applied)."
+                    f"Inferred {len(suspected_promos)} suspected promotion(s) from unrecorded "
+                    "sales price drops for merchant confirmation (NOT auto-applied)."
                 ),
                 count=len(suspected_promos),
                 sample_records=suspected_promos[:10],
             )
         )
+
+    # 7b. Blank/zero received lines by 支付类型 (FLAG ONLY — for store-owner review)
+    blank_by_payment: list[dict[str, Any]] = []
+    if "pos_blank_received_by_payment" in dataset.extra_features:
+        br_df = dataset.extra_features["pos_blank_received_by_payment"]
+        if not br_df.empty:
+            blank_by_payment = br_df.to_dict("records")
+            total_blank = int(br_df["total_lines"].sum())
+            total_unpriced = int(br_df["unpriced_lines"].sum())
+            issues.append(
+                DataQualityIssue(
+                    code="blank_received_by_payment_type",
+                    severity=IssueSeverity.WARNING,
+                    table="sales",
+                    message=(
+                        f"Found {total_blank} blank/zero-received non-return POS line(s) "
+                        f"({total_unpriced} flagged is_unpriced under provisional policy) across "
+                        f"{len(blank_by_payment)} payment type(s); flag-only for store-owner review."
+                    ),
+                    count=total_blank,
+                    sample_records=blank_by_payment[:15],
+                )
+            )
+    elif not dataset.sales.empty and "is_unpriced" in dataset.sales.columns:
+        unpriced_cnt = int(dataset.sales["is_unpriced"].sum())
+        if unpriced_cnt > 0:
+            issues.append(
+                DataQualityIssue(
+                    code="unpriced_sales_rows",
+                    severity=IssueSeverity.WARNING,
+                    table="sales",
+                    message=(
+                        f"Found {unpriced_cnt} sales row(s) flagged is_unpriced=True "
+                        "(kept in training under provisional policy; flag-only)."
+                    ),
+                    count=unpriced_cnt,
+                )
+            )
 
     # 8. Suspected unrecorded disassembly/assembly from stocktake adjustments (FLAG ONLY)
     suspected_bundle_events = detect_suspected_unrecorded_bundle_events(
@@ -619,6 +696,7 @@ def generate_data_quality_report(
         suspected_unrecorded_bundle_events=suspected_bundle_events,
         primary_source_issues=primary_source_issues,
         discontinued_warnings=discontinued_warnings,
+        blank_received_by_payment=blank_by_payment,
         insufficient_history_skus=insufficient_history,
         unmatched_skus=sorted(unmatched_set),
         suspected_stockout_days_count=stockout_days_count,

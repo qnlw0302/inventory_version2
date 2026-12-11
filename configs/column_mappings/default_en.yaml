@@ -36,9 +36,11 @@ sales:
   store_id: store_id
   quantity: quantity
   price: price
+  discount_rate: discount_rate
   is_return: is_return
   is_resalable: is_resalable
   is_gift: is_gift
+  is_unpriced: is_unpriced
   is_bulk_order: is_bulk_order
   promo_id: promo_id
 

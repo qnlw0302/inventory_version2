@@ -134,18 +134,18 @@ def test_cleaning_zero_fill_stockout_mask_causal_imputation_and_cold_start() -> 
     # Jan 9..10 restocked with huge sales (100, 100) -> must NOT leak into Jan 7..8 imputation!
     sales = pd.DataFrame(
         [
-            {"date": pd.Timestamp("2025-01-01"), "sku": "SKU_ACTIVE", "store_id": "S1", "quantity": 2.0, "price": 30.0, "is_return": False, "is_resalable": False, "is_gift": False, "is_bulk_order": False, "promo_id": None},
-            {"date": pd.Timestamp("2025-01-02"), "sku": "SKU_ACTIVE", "store_id": "S1", "quantity": 4.0, "price": 30.0, "is_return": False, "is_resalable": False, "is_gift": False, "is_bulk_order": False, "promo_id": None},
-            {"date": pd.Timestamp("2025-01-03"), "sku": "SKU_ACTIVE", "store_id": "S1", "quantity": 6.0, "price": 30.0, "is_return": False, "is_resalable": False, "is_gift": False, "is_bulk_order": False, "promo_id": None},
-            {"date": pd.Timestamp("2025-01-04"), "sku": "SKU_ACTIVE", "store_id": "S1", "quantity": 8.0, "price": 30.0, "is_return": False, "is_resalable": False, "is_gift": False, "is_bulk_order": False, "promo_id": None},
-            {"date": pd.Timestamp("2025-01-05"), "sku": "SKU_ACTIVE", "store_id": "S1", "quantity": 10.0, "price": 30.0, "is_return": False, "is_resalable": False, "is_gift": False, "is_bulk_order": False, "promo_id": None},
+            {"date": pd.Timestamp("2025-01-01"), "sku": "SKU_ACTIVE", "store_id": "S1", "quantity": 2.0, "price": 30.0, "discount_rate": None, "is_return": False, "is_resalable": False, "is_gift": False, "is_unpriced": False, "is_bulk_order": False, "promo_id": None},
+            {"date": pd.Timestamp("2025-01-02"), "sku": "SKU_ACTIVE", "store_id": "S1", "quantity": 4.0, "price": 30.0, "discount_rate": None, "is_return": False, "is_resalable": False, "is_gift": False, "is_unpriced": False, "is_bulk_order": False, "promo_id": None},
+            {"date": pd.Timestamp("2025-01-03"), "sku": "SKU_ACTIVE", "store_id": "S1", "quantity": 6.0, "price": 30.0, "discount_rate": None, "is_return": False, "is_resalable": False, "is_gift": False, "is_unpriced": False, "is_bulk_order": False, "promo_id": None},
+            {"date": pd.Timestamp("2025-01-04"), "sku": "SKU_ACTIVE", "store_id": "S1", "quantity": 8.0, "price": 30.0, "discount_rate": None, "is_return": False, "is_resalable": False, "is_gift": False, "is_unpriced": False, "is_bulk_order": False, "promo_id": None},
+            {"date": pd.Timestamp("2025-01-05"), "sku": "SKU_ACTIVE", "store_id": "S1", "quantity": 10.0, "price": 30.0, "discount_rate": None, "is_return": False, "is_resalable": False, "is_gift": False, "is_unpriced": False, "is_bulk_order": False, "promo_id": None},
             # Missing Jan 6, 7, 8 intentionally -> zero-filled by cleaning
-            {"date": pd.Timestamp("2025-01-09"), "sku": "SKU_ACTIVE", "store_id": "S1", "quantity": 100.0, "price": 30.0, "is_return": False, "is_resalable": False, "is_gift": False, "is_bulk_order": False, "promo_id": None},
-            {"date": pd.Timestamp("2025-01-10"), "sku": "SKU_ACTIVE", "store_id": "S1", "quantity": 100.0, "price": 30.0, "is_return": False, "is_resalable": False, "is_gift": False, "is_bulk_order": False, "promo_id": None},
+            {"date": pd.Timestamp("2025-01-09"), "sku": "SKU_ACTIVE", "store_id": "S1", "quantity": 100.0, "price": 30.0, "discount_rate": None, "is_return": False, "is_resalable": False, "is_gift": False, "is_unpriced": False, "is_bulk_order": False, "promo_id": None},
+            {"date": pd.Timestamp("2025-01-10"), "sku": "SKU_ACTIVE", "store_id": "S1", "quantity": 100.0, "price": 30.0, "discount_rate": None, "is_return": False, "is_resalable": False, "is_gift": False, "is_unpriced": False, "is_bulk_order": False, "promo_id": None},
             # Discontinued SKU sale
-            {"date": pd.Timestamp("2025-01-02"), "sku": "SKU_DISC", "store_id": "S1", "quantity": 5.0, "price": 30.0, "is_return": False, "is_resalable": False, "is_gift": False, "is_bulk_order": False, "promo_id": None},
+            {"date": pd.Timestamp("2025-01-02"), "sku": "SKU_DISC", "store_id": "S1", "quantity": 5.0, "price": 30.0, "discount_rate": None, "is_return": False, "is_resalable": False, "is_gift": False, "is_unpriced": False, "is_bulk_order": False, "promo_id": None},
             # New cold-start SKU launched only on Jan 9
-            {"date": pd.Timestamp("2025-01-09"), "sku": "SKU_NEW", "store_id": "S1", "quantity": 3.0, "price": 35.0, "is_return": False, "is_resalable": False, "is_gift": False, "is_bulk_order": False, "promo_id": None},
+            {"date": pd.Timestamp("2025-01-09"), "sku": "SKU_NEW", "store_id": "S1", "quantity": 3.0, "price": 35.0, "discount_rate": None, "is_return": False, "is_resalable": False, "is_gift": False, "is_unpriced": False, "is_bulk_order": False, "promo_id": None},
         ]
     )
 

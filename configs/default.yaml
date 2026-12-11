@@ -30,6 +30,12 @@ data_quality:
   bulk_order_min_qty: 5
   discontinued_warning_no_sales_days: 90
 
+pos_import:
+  # PROVISIONAL default ("unpriced") until store owner confirms whether blank-实收
+  # lines (including 储值 / 预存 pickups) are real sales or free gifts.
+  # Allowed values: "unpriced" | "gift"
+  blank_received_policy: "unpriced"
+
 replenishment:
   default_lead_time_days: 7
   po_lead_time_min_count: 3

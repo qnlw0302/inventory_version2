@@ -65,6 +65,17 @@ class DataQualityConfig(BaseModel):
     discontinued_warning_no_sales_days: int = Field(default=90, ge=1)
 
 
+class PosImportConfig(BaseModel):
+    """Configuration for real POS sales export parsing.
+
+    ``blank_received_policy`` defaults to ``"unpriced"`` **PROVISIONALLY** until
+    the store owner confirms whether blank-``实收`` lines (including ``储值`` /
+    ``预存`` pickups) represent real sales or free gifts.
+    """
+
+    blank_received_policy: Literal["unpriced", "gift"] = "unpriced"
+
+
 class ReplenishmentConfig(BaseModel):
     """Inventory safety stock, lead time, and urgency classification settings."""
 
@@ -121,6 +132,7 @@ class AppConfig(BaseModel):
     paths: PathsConfig = Field(default_factory=PathsConfig)
     forecasting: ForecastingConfig = Field(default_factory=ForecastingConfig)
     data_quality: DataQualityConfig = Field(default_factory=DataQualityConfig)
+    pos_import: PosImportConfig = Field(default_factory=PosImportConfig)
     replenishment: ReplenishmentConfig = Field(default_factory=ReplenishmentConfig)
     m5: M5Config = Field(default_factory=M5Config)
 

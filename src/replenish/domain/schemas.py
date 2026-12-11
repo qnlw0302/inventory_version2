@@ -100,9 +100,13 @@ SALES_SCHEMA = pa.DataFrameSchema(
         "store_id": pa.Column(pa.String, nullable=False, coerce=True),
         "quantity": pa.Column(pa.Float, pa.Check.ge(0.0), nullable=False, coerce=True),
         "price": pa.Column(pa.Float, pa.Check.ge(0.0), nullable=False, coerce=True),
+        "discount_rate": pa.Column(
+            pa.Float, pa.Check.in_range(0.0, 1.0), nullable=True, coerce=True
+        ),
         "is_return": pa.Column(pa.Bool, nullable=False, coerce=True),
         "is_resalable": pa.Column(pa.Bool, nullable=False, coerce=True),
         "is_gift": pa.Column(pa.Bool, nullable=False, coerce=True),
+        "is_unpriced": pa.Column(pa.Bool, nullable=False, coerce=True),
         "is_bulk_order": pa.Column(pa.Bool, nullable=False, coerce=True),
         "promo_id": pa.Column(pa.String, nullable=True, coerce=True),
     },
@@ -224,6 +228,35 @@ PROMOTION_SCOPES_SCHEMA = pa.DataFrameSchema(
     coerce=True,
 )
 
+# Dedicated schema for non-Tupperware store food / service items (explicitly NO `sku`,
+# and NO raw free-text `remark` column to avoid persisting PII).
+FOOD_SCHEMA = pa.DataFrameSchema(
+    columns={
+        "date": pa.Column(pa.DateTime, nullable=False, coerce=True),
+        "order_id": pa.Column(pa.String, nullable=False, coerce=True),
+        "store_id": pa.Column(pa.String, nullable=False, coerce=True),
+        "item_name": pa.Column(pa.String, nullable=False, coerce=True),
+        "spec": pa.Column(pa.String, nullable=True, coerce=True),
+        "item_category": pa.Column(
+            pa.String,
+            pa.Check.isin(["food", "service"]),
+            nullable=False,
+            coerce=True,
+        ),
+        "quantity": pa.Column(pa.Float, pa.Check.ge(0.0), nullable=False, coerce=True),
+        "unit_price": pa.Column(pa.Float, pa.Check.ge(0.0), nullable=False, coerce=True),
+        "received_amount": pa.Column(
+            pa.Float, pa.Check.ge(0.0), nullable=True, coerce=True
+        ),
+        "is_return": pa.Column(pa.Bool, nullable=False, coerce=True),
+        "is_gift": pa.Column(pa.Bool, nullable=False, coerce=True),
+        "is_unpriced": pa.Column(pa.Bool, nullable=False, coerce=True),
+        "gift_annotation": pa.Column(pa.String, nullable=True, coerce=True),
+    },
+    strict=True,
+    coerce=True,
+)
+
 TABLE_SCHEMAS: dict[str, pa.DataFrameSchema] = {
     "products": PRODUCTS_SCHEMA,
     "product_barcodes": PRODUCT_BARCODES_SCHEMA,
@@ -277,9 +310,11 @@ _EMPTY_DTYPES: dict[str, dict[str, str]] = {
         "store_id": "str",
         "quantity": "float64",
         "price": "float64",
+        "discount_rate": "float64",
         "is_return": "bool",
         "is_resalable": "bool",
         "is_gift": "bool",
+        "is_unpriced": "bool",
         "is_bulk_order": "bool",
         "promo_id": "str",
     },
@@ -343,6 +378,26 @@ def empty_table(table_name: str) -> pd.DataFrame:
     return TABLE_SCHEMAS[table_name].validate(pd.DataFrame(cols))
 
 
+def empty_food_table() -> pd.DataFrame:
+    """Create a schema-valid empty DataFrame for the dedicated ``food`` object."""
+    cols = {
+        "date": pd.Series(dtype="datetime64[ns]"),
+        "order_id": pd.Series(dtype="str"),
+        "store_id": pd.Series(dtype="str"),
+        "item_name": pd.Series(dtype="str"),
+        "spec": pd.Series(dtype="str"),
+        "item_category": pd.Series(dtype="str"),
+        "quantity": pd.Series(dtype="float64"),
+        "unit_price": pd.Series(dtype="float64"),
+        "received_amount": pd.Series(dtype="float64"),
+        "is_return": pd.Series(dtype="bool"),
+        "is_gift": pd.Series(dtype="bool"),
+        "is_unpriced": pd.Series(dtype="bool"),
+        "gift_annotation": pd.Series(dtype="str"),
+    }
+    return FOOD_SCHEMA.validate(pd.DataFrame(cols))
+
+
 def validate_table(table_name: str, df: pd.DataFrame) -> pd.DataFrame:
     """Validate and coerce a DataFrame against its canonical Pandera schema."""
     if table_name not in TABLE_SCHEMAS:
@@ -351,10 +406,13 @@ def validate_table(table_name: str, df: pd.DataFrame) -> pd.DataFrame:
 
 
 def validate_unified_dataset(dataset: UnifiedDataset) -> UnifiedDataset:
-    """Validate all 10 tables in ``dataset`` and return a coerced ``UnifiedDataset``."""
+    """Validate all 10 tables (and optional ``food`` table) and return a coerced ``UnifiedDataset``."""
     validated = {
         name: validate_table(name, df) for name, df in dataset.tables().items()
     }
+    validated_food = (
+        FOOD_SCHEMA.validate(dataset.food) if dataset.food is not None else None
+    )
     return UnifiedDataset(
         products=validated["products"],
         product_barcodes=validated["product_barcodes"],
@@ -368,6 +426,7 @@ def validate_unified_dataset(dataset: UnifiedDataset) -> UnifiedDataset:
         promotion_scopes=validated["promotion_scopes"],
         source_name=dataset.source_name,
         is_synthetic=dataset.is_synthetic,
+        food=validated_food,
         extra_features=dataset.extra_features,
     )
 

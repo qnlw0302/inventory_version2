@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import pandas as pd
 from pydantic import BaseModel, Field
@@ -46,6 +46,7 @@ class DataQualityReport(BaseModel):
     suspected_unrecorded_bundle_events: list[dict[str, Any]] = Field(default_factory=list)
     primary_source_issues: list[dict[str, Any]] = Field(default_factory=list)
     discontinued_warnings: list[dict[str, Any]] = Field(default_factory=list)
+    blank_received_by_payment: list[dict[str, Any]] = Field(default_factory=list)
     insufficient_history_skus: list[dict[str, Any]] = Field(default_factory=list)
     unmatched_skus: list[str] = Field(default_factory=list)
     suspected_stockout_days_count: int = 0
@@ -113,9 +114,32 @@ class WhatIfResult(BaseModel):
     category_avg_uplift: float | None = None
 
 
+class FoodRecord(BaseModel):
+    """Non-Tupperware store food or service line item (explicitly has NO ``sku``).
+
+    Distinct from regular Tupperware products and regular product gifts. When a
+    food item is given as a gift, ``is_gift=True`` and ``gift_annotation`` stores
+    only the matched gift marker (never raw free-text POS remarks).
+    """
+
+    date: dt.date
+    order_id: str
+    store_id: str
+    item_name: str
+    spec: str | None = None
+    item_category: Literal["food", "service"] = "food"
+    quantity: float = Field(ge=0.0)
+    unit_price: float = Field(ge=0.0)
+    received_amount: float | None = Field(default=None, ge=0.0)
+    is_return: bool = False
+    is_gift: bool = False
+    is_unpriced: bool = False
+    gift_annotation: str | None = None
+
+
 @dataclass
 class UnifiedDataset:
-    """In-memory container for all 10 unified tables plus optional extra features."""
+    """In-memory container for all 10 unified tables, optional ``food`` records, and extra features."""
 
     products: pd.DataFrame
     product_barcodes: pd.DataFrame
@@ -129,6 +153,7 @@ class UnifiedDataset:
     promotion_scopes: pd.DataFrame
     source_name: str = "unknown"
     is_synthetic: bool = False
+    food: pd.DataFrame | None = None
     extra_features: dict[str, pd.DataFrame] = field(default_factory=dict)
 
     def tables(self) -> dict[str, pd.DataFrame]:

@@ -246,9 +246,11 @@ def test_quality_report_flags_bulk_promos_disassembly_primary_source_and_discont
             "store_id": "S1",
             "quantity": 1.0,
             "price": 20.0,
+            "discount_rate": None,
             "is_return": False,
             "is_resalable": False,
             "is_gift": False,
+            "is_unpriced": False,
             "is_bulk_order": False,
             "promo_id": None,
         }
@@ -263,9 +265,11 @@ def test_quality_report_flags_bulk_promos_disassembly_primary_source_and_discont
                 "store_id": "S1",
                 "quantity": qty,
                 "price": price,
+                "discount_rate": None,
                 "is_return": False,
                 "is_resalable": False,
                 "is_gift": False,
+                "is_unpriced": False,
                 "is_bulk_order": False,
                 "promo_id": None,
             }

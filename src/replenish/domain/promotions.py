@@ -381,6 +381,7 @@ def infer_promotions_from_price_series(
     is_confirmed: bool = False,
     id_prefix: str = "INF_PROMO",
     name_prefix: str = "Inferred Price Drop",
+    exclude_sku_dates: set[tuple[str, str, pd.Timestamp]] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Infer promotion windows from price drops >= ``drop_threshold`` below rolling trailing max.
 
@@ -427,6 +428,14 @@ def infer_promotions_from_price_series(
         grp["baseline_price"] = trailing_max
         grp["drop_pct"] = (grp["baseline_price"] - grp["price"]) / grp["baseline_price"]
         grp["is_drop"] = grp["baseline_price"].notna() & (grp["drop_pct"] >= drop_threshold - 1e-12)
+        if exclude_sku_dates:
+            st_key = str(store_id)
+            sk_key = str(sku)
+            excluded_mask = [
+                (st_key, sk_key, pd.Timestamp(d).normalize()) in exclude_sku_dates
+                for d in grp["date"]
+            ]
+            grp.loc[excluded_mask, "is_drop"] = False
 
         dropped = grp.loc[grp["is_drop"]].reset_index(drop=True)
         if dropped.empty:

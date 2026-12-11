@@ -1,0 +1,133 @@
+# Classification rules for routing non-Tupperware homemade foods and store service
+# fees from POS exports into the dedicated `food` object (no SKU).
+#
+# Edit this YAML (no Python changes needed) after store-owner review to move any
+# borderline item between `food` and regular Tupperware `products`.
+
+default_store_id: "MAIN_STORE"
+
+# Exact item names classified as `service` (non-inventory fees, deposits, blind boxes)
+service_exact_names:
+  - "加工费"
+  - "盲盒"
+  - "双十一预存"
+  - "77周年预存77"
+  - "榨汁杯预存"
+  - "预存吸吸罐"
+  - "预存迷你保鲜圆碗3件套"
+  - "预存99送迷你密封圆罐"
+
+# Substring patterns for `service` items
+service_keywords:
+  - "加工费"
+  - "预存"
+  - "补差"
+  - "差价"
+  - "盲盒"
+
+# Exact item names classified as `food` (store workshop snacks, teas, vinegars,
+# homemade foods, and local pantry/condiment items without Tupperware SKUs)
+food_exact_names:
+  - "红枣核桃糕"
+  - "怪味花生"
+  - "姜枣茶"
+  - "秋梨膏"
+  - "贵妃醋"
+  - "乳酸菌老陈醋"
+  - "老陈醋"
+  - "玫瑰醋"
+  - "玫瑰醋_2升纤巧壶"
+  - "树莓醋"
+  - "苹果醋_2升纤巧壶"
+  - "橄榄醋"
+  - "桑葚醋"
+  - "太妃糖"
+  - "牛轧糖"
+  - "土冰糖"
+  - "麦芽糖"
+  - "小米酥"
+  - "雪花酥"
+  - "芝麻花生糖"
+  - "芝麻花生糖_斤"
+  - "年糖礼盒"
+  - "百香果蜜"
+  - "柠檬蜜"
+  - "黄酒"
+  - "黄酒曲"
+  - "青梅酒2_长方4号"
+  - "牛肉酱"
+  - "酱黄瓜"
+  - "泡菜"
+  - "爽口娃娃菜"
+  - "小鲜侣"
+  - "小鲜侣单瓶"
+  - "菌菇调味汁"
+  - "菌菇调味汁（赠）"
+  - "酱油心生"
+  - "酱油心生单瓶"
+
+# Keywords that indicate homemade/store food ONLY when NOT matching a Tupperware
+# hardware/container exclusion pattern below
+food_keywords:
+  - "核桃糕"
+  - "花生糖"
+  - "太妃糖"
+  - "牛轧糖"
+  - "土冰糖"
+  - "麦芽糖"
+  - "小米酥"
+  - "雪花酥"
+  - "秋梨膏"
+  - "姜枣茶"
+  - "咸鸭蛋"
+  - "泡椒凤爪"
+  - "娃娃菜"
+  - "牛肉酱"
+  - "黄酒"
+  - "青梅酒"
+  - "泡菜"
+
+# Exclusion keywords: Tupperware hardware/containers/appliances/nutrition items
+# that must remain regular Tupperware products even if a food word appears in the name
+tupperware_exclude_keywords:
+  - "保鲜盒"
+  - "储藏"
+  - "密封罐"
+  - "密封圆罐"
+  - "保温杯"
+  - "保温瓶"
+  - "随心杯"
+  - "冷饮杯"
+  - "冷饮壶"
+  - "咖啡杯"
+  - "茶饮机"
+  - "调味盒"
+  - "调味壶"
+  - "果菜盒"
+  - "果菜篮"
+  - "水果刀"
+  - "瓜果刨"
+  - "隔蛋器"
+  - "茗茶罐"
+  - "滤格"
+  - "米仓"
+  - "餐具净"
+  - "果蔬净"
+  - "洗洁精"
+  - "洗衣液"
+  - "洗手液"
+  - "面膜"
+
+# Gift indicators in item names or remarks (used for gift_annotation on food & sales)
+gift_name_markers:
+  - "（赠）"
+  - "(赠)"
+  - "（赠品）"
+  - "(赠品)"
+  - "赠品"
+  - "（送0）"
+  - "(送0)"
+
+gift_remark_markers:
+  - "赠"
+  - "送"

@@ -162,9 +162,11 @@ def sample_real_dataset() -> UnifiedDataset:
                 "store_id": "S1",
                 "quantity": 4.0,
                 "price": 60.0,
+                "discount_rate": None,
                 "is_return": False,
                 "is_resalable": False,
                 "is_gift": False,
+                "is_unpriced": False,
                 "is_bulk_order": False,
                 "promo_id": None,
             }

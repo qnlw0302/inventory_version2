@@ -63,6 +63,7 @@ def test_load_default_config_and_env_override(monkeypatch, tmp_path: Path) -> No
     assert cfg.data_quality.bulk_order_std_multiplier == 4.0
     assert cfg.data_quality.bulk_order_min_qty == 5
     assert cfg.data_quality.discontinued_warning_no_sales_days == 90
+    assert cfg.pos_import.blank_received_policy == "unpriced"
     assert cfg.replenishment.default_lead_time_days == 7
     assert cfg.replenishment.po_lead_time_min_count == 3
     assert cfg.replenishment.po_lead_time_window == 10

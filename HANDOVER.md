@@ -93,11 +93,13 @@ Key domain characteristics:
      - `transformations.py`: `apply_sku_mapping`, `filter_sales_for_training`, and `build_chinese_calendar` via `chinesecalendar` (generic columns only, supports statutory holidays & weekend make-up workdays, raises clear `ValueError` for unsupported years).
    - **Data Layer (`src/replenish/data/`) & Fixtures (`data/samples/`):**
      - `base.py` (`DataSource` protocol), `synthetic_ops.py` (isolated synthetic ops stamped `is_synthetic=True`, lead times in `[5, 14]`), `m5_adapter.py` (SBC stratified `HOUSEHOLD` sampling, `snap_*` in `extra_features["m5_snap"]`, M5 promos inferred strictly from ≥5% weekly price drops with `source="inferred"`), `file_adapter.py` (CSV/Excel + YAML/JSON column mapping, auto-Chinese calendar, strict rejection of `is_synthetic=True` and `source="synthetic"`, clear `FileImportError` on malformed inputs).
-     - `quality.py`: full `DataQualityReport` with flag-only suspected bulk orders, suspected promotions, suspected unrecorded disassembly/assembly, primary-source conflicts, discontinued WARNING (stock ≤ 0 + no open POs + no sales in 90d), unmatched SKUs, duplicates, and insufficient history.
-     - `cleaning.py`: zero-filled daily demand panel, stockout-zero flagging (`is_stockout`), LightGBM exclusion mask (`lightgbm_train_mask`), and causal 28-day non-stockout median imputation (`impute_stockout_days`) for `statsforecast`.
+     - `pos_sales_adapter.py` + `configs/pos_food_rules.yaml`: real Chinese POS Excel adapter (`PosSalesDataSource`) for `data/raw/real_sales/销售订单列表_2023..2025.xlsx` (no new external libraries). Auto-skips Row-1 summary banner, immediately strips customer PII (`会员名称`, `会员电话`), never persists raw free-text `商品备注` (stores only matched gift marker tokens), treats paid lines (`实收 > 0`) as never gifts, parses `折扣` into `sales.discount_rate`, flags unmarked blank-`实收` lines per configurable `pos_import.blank_received_policy` (**PROVISIONAL** default `"unpriced"`, kept in training), emits payment-type breakdown (`blank_received_by_payment`) in `DataQualityReport`, builds 2023–2025 Chinese calendar (`chinesecalendar`), and routes non-Tupperware homemade food/service items into the dedicated **`food`** object (`FoodRecord` DTO + strict Pandera `FOOD_SCHEMA`, explicitly **no `sku`** and **no `remark`**).
+     - `scripts/build_pos_quality_report.py`: reproducible CLI script outside `src/replenish/` (keeps `plotly` completely out of core) generating `data/processed/real_sales_2023_2025/quality_report.html`.
+     - `quality.py`: full `DataQualityReport` with flag-only suspected bulk orders, suspected promotions (only on SKU-days without a recorded `discount_rate`), `recorded_discounts_present`, `blank_received_by_payment_type`, suspected unrecorded disassembly/assembly, primary-source conflicts, discontinued WARNING (stock ≤ 0 + no open POs + no sales in 90d), unmatched SKUs, duplicates, and insufficient history.
+     - `cleaning.py`: zero-filled daily demand panel (preserves `is_unpriced=True` quantities in training while masking unpriced 0 price before price ffill), stockout-zero flagging (`is_stockout`), LightGBM exclusion mask (`lightgbm_train_mask`), and causal 28-day non-stockout median imputation (`impute_stockout_days`) for `statsforecast`.
      - `templates.py` + generated committed fixtures: `data/samples/m5_sample/` (3 M5-format CSVs, 24 stratified `HOUSEHOLD` series) and `data/samples/templates/` (10 store-owner `.xlsx` workbooks with `data` + bilingual `field_descriptions` sheets).
-   - **Service Layer:** `src/replenish/services/import_service.py` (`import_from_source`, `import_m5`, `import_real_files`, `save_prepared_dataset`, `load_prepared_dataset`).
-   - **Tests:** 26 tests passing across 5 test files (`test_smoke_setup.py`, `test_schemas_and_inventory.py`, `test_bundles_and_promotions.py`, `test_transformations_and_cleaning.py`, `test_adapters_and_import.py`).
+   - **Service Layer:** `src/replenish/services/import_service.py` (`import_from_source`, `import_m5`, `import_real_files`, `import_pos_sales`, Parquet/JSON save & reload including `food.parquet`).
+   - **Tests:** 33 tests passing across 6 test files (`test_smoke_setup.py`, `test_schemas_and_inventory.py`, `test_bundles_and_promotions.py`, `test_transformations_and_cleaning.py`, `test_adapters_and_import.py`, `test_pos_sales_adapter.py`).
 
 ### Not Yet Implemented **[VERIFIED]**
 Steps 3–7 have **not started**: no forecasting models (`classifier`, `baselines`, `statistical`, `ml`, `cold_start`, `engine`), no Parquet `ForecastStore`, no rolling-origin backtesting or `forecast_service`, no CLI subcommands (`prepare-data`, `backtest`, `forecast`, `replenish`), no Colab notebook, no replenishment engine (`calculator`, `urgency`, `replenishment_service`), and no Streamlit UI (`app/`).
@@ -116,10 +118,13 @@ e:\Project\demo\
 ├── HANDOVER.md                                # This comprehensive handover document
 ├── configs/
 │   ├── default.yaml                           # Default paths, forecasting, data_quality, replenishment, M5 settings
+│   ├── pos_food_rules.yaml                    # Configurable rules routing non-Tupperware food/service -> `food` (no SKU) + gift markers
 │   └── column_mappings/
 │       ├── default_en.yaml                    # Identity English column mapping for all 10 unified tables
 │       └── example_zh.yaml                    # Example Chinese POS/ERP column mapping ("货号" -> sku, etc.)
 ├── data/
+│   ├── raw/real_sales/                        # Git-ignored: real 2023–2025 POS Excel exports (contains customer PII; stripped on read)
+│   ├── processed/real_sales_2023_2025/        # Git-ignored: prepared Parquet tables, food.parquet, quality_report.json & quality_report.html
 │   └── samples/
 │       ├── m5_sample/                         # Committed 24-series stratified HOUSEHOLD M5-format CSV sample (3 files)
 │       └── templates/                         # Committed store-owner .xlsx templates for all 10 tables (data + field_descriptions)
@@ -130,8 +135,8 @@ e:\Project\demo\
 │       ├── cli.py                             # Stub CLI (`--version` from __version__; subcommands wired in Steps 4–5)
 │       ├── domain/
 │       │   ├── enums.py                       # MovementReason, BundleType, DemandClass, UrgencyLevel, POStatus, Promo*, IssueSeverity
-│       │   ├── dto.py                         # Pydantic DTOs + UnifiedDataset container
-│       │   ├── schemas.py                     # All 10 Pandera DataFrameSchemas + assert_no_synthetic_data guard
+│       │   ├── dto.py                         # Pydantic DTOs (incl. FoodRecord) + UnifiedDataset container (w/ optional food)
+│       │   ├── schemas.py                     # All 10 Pandera DataFrameSchemas + FOOD_SCHEMA (no SKU) + assert_no_synthetic_data guard
 │       │   ├── inventory.py                   # Ledger stock, daily stock reconstruction, disassembly/assembly, virtual bundles, PO lead times
 │       │   ├── bundles.py                     # Primary-source check, fewest-units fallback, sellable->purchasable fractional conversion
 │       │   ├── promotions.py                  # Effective discount, scope matching, daily promo features, buy-with-gift demand, price-drop inference
@@ -141,22 +146,26 @@ e:\Project\demo\
 │       │   ├── synthetic_ops.py               # Isolated M5 synthetic ops generator (is_synthetic=True, lead time 5-14d)
 │       │   ├── m5_adapter.py                  # M5 loader -> unified schema, SBC stratified sampling, extra_features["m5_snap"], price-drop promos
 │       │   ├── file_adapter.py                # Real CSV/Excel loader w/ YAML/JSON column mapping + strict synthetic rejection
+│       │   ├── pos_sales_adapter.py           # Real Chinese POS Excel adapter: strips PII, splits `food` w/ gift_annotation, builds CN calendar
 │       │   ├── quality.py                     # Post-import DataQualityReport (flag-only suspected bulk/promo/disassembly/discontinued)
 │       │   ├── cleaning.py                    # Zero-filled daily panel, is_stockout, LightGBM mask, causal 28d median imputation
 │       │   └── templates.py                   # Generators for store-owner Excel templates and built-in M5 CSV sample
 │       ├── services/
-│       │   └── import_service.py              # import_from_source, import_m5, import_real_files, Parquet/JSON save & reload
+│       │   └── import_service.py              # import_from_source, import_m5, import_real_files, import_pos_sales, Parquet/JSON save & reload
 │       ├── storage/__init__.py                # Step 3
 │       ├── forecasting/__init__.py            # Step 3
 │       ├── evaluation/__init__.py             # Step 4
 │       └── replenishment/__init__.py          # Step 5
+├── scripts/
+│   └── build_pos_quality_report.py            # Reproducible Plotly HTML report builder (kept outside src/replenish/)
 └── tests/
     ├── conftest.py                            # Shared fixtures (app_config, sample_real_dataset, m5_sample_dir, templates_dir)
     ├── test_smoke_setup.py                    # Step 1 + Part A smoke tests (3 tests)
     ├── test_schemas_and_inventory.py          # Pandera schemas, synthetic guard, ledger, disassembly/assembly, PO lead times (7 tests)
     ├── test_bundles_and_promotions.py         # Primary sources, fractional bundle conversion, promo scopes/overlap/gift/inference (6 tests)
     ├── test_transformations_and_cleaning.py   # sku_mapping, training filters, Chinese calendar, stockout mask & causal imputation (4 tests)
-    └── test_adapters_and_import.py            # M5 sample, templates, YAML/JSON mappings, malformed/synthetic errors, quality report (6 tests)
+    ├── test_adapters_and_import.py            # M5 sample, templates, YAML/JSON mappings, malformed/synthetic errors, quality report (6 tests)
+    └── test_pos_sales_adapter.py              # POS fixes 1-4: blank 实收 policy, paid never-gift, 折扣 parsing, no free-text remark, PII (7 tests)
 ```
 
 *(Note: `.venv/`, `.pytest_cache/` and `.ruff_cache/` exist locally and are git-ignored; `notebooks/` and `app/` do not exist yet.)*
@@ -241,8 +250,8 @@ Validated with **Pandera** (DataFrame schemas). **Pydantic** is used only for co
    - *Reasoning:* Normalizes inconsistent historical or cross-system SKU codes on import.
 4. **`bundle_components`**: `bundle_sku`, `component_sku`, `quantity`, `is_primary_source`.
    - *Reasoning:* Stores only composition and primary-source designation. Every non-purchasable component appearing in multiple factory sets must have **exactly one** `is_primary_source = True`; missing or duplicate primary sources are flagged in the Data Quality Report (fallback: factory set with the fewest total units).
-5. **`sales`**: `date`, `sku` *(scanned SKU)*, `store_id`, `quantity`, `price`, `is_return`, `is_resalable`, `is_gift`, `is_bulk_order`, `promo_id`.
-   - *Reasoning:* Returns are recorded separately (never netted against sales); gifts and bulk orders are flagged so training can exclude them by default (configurable) while still decrementing stock in `inventory_ledger`; only resalable returns (`is_resalable = True`) add back to sellable stock.
+5. **`sales`**: `date`, `sku` *(scanned SKU)*, `store_id`, `quantity`, `price`, `discount_rate` *(nullable, e.g. `5.8折` → `0.42`)*, `is_return`, `is_resalable`, `is_gift`, `is_unpriced` *(provisional flag for unmarked blank-`实收` lines)*, `is_bulk_order`, `promo_id`.
+   - *Reasoning:* Returns are recorded separately (never netted against sales); gifts and bulk orders are flagged so training can exclude them by default (configurable) while still decrementing stock in `inventory_ledger`; only resalable returns (`is_resalable = True`) add back to sellable stock. `discount_rate` captures explicit POS discounts without prematurely classifying them as promotions vs. member/staff pricing; `is_unpriced` preserves unmarked blank-`实收` quantities in training under the provisional `blank_received_policy = "unpriced"` default.
 6. **`inventory_ledger`**: `event_id`, `timestamp`, `sku`, `store_id`, `quantity_change`, `reason` (`opening_balance` | `receipt` | `sale` | `return` | `stocktake_adjustment` | `disassembly` | `assembly`), `operator`, `ref_id`, `is_synthetic`.
    - *Reasoning:* Current and historical stock are *always* derived by summing the ledger (starting from one full stocktake `opening_balance`), supporting auditability, stockout-day reconstruction, and future offline Flutter stocktake sync. `disassembly` records `set -1, components +qty`; `assembly` records `components -qty, set +1`. Virtual bundles sold without an assembly record automatically decrement component stock at sale time.
 7. **`purchase_orders`**: `po_id`, `sku`, `store_id`, `quantity`, `order_date`, `expected_arrival_date`, `actual_arrival_date`, `status`, `is_synthetic`.
@@ -337,28 +346,49 @@ Validated with **Pandera** (DataFrame schemas). **Pydantic** is used only for co
 ## 7. Existing Bugs, Gaps, and Unresolved Issues
 
 ### 7.1 Verified Bugs **[VERIFIED]**
-- **None** in Steps 1–2 code (`pytest` 26/26 passed, 0 warnings; `ruff` 0 issues).
+- **None** in Steps 1–2 + fixed POS adapter code (`pytest` 33/33 passed, 0 warnings; `ruff` 0 issues across `src`, `tests`, `scripts`). All 6 items from the 2026-12-10 POS adapter audit have been resolved (see **Section 7.4**); note that `pos_import.blank_received_policy = "unpriced"` remains **PROVISIONAL** pending store-owner confirmation.
 
 ### 7.2 Known Environmental & Setup Gaps **[VERIFIED]**
-1. **Git repository not yet initialized:** `e:\Project\demo` has no `.git` folder (`git status` fails). Initialize git and configure the private GitHub remote before testing `notebooks/train_colab.ipynb` in Step 4.
-2. **Kaggle M5 raw CSVs not downloaded yet:** `data/raw/m5/` does not exist yet. Built-in `data/samples/m5_sample/` is in place and verified; full M5 loader (`M5DataSource`) is wired up and ready once the user drops `sales_train_evaluation.csv`, `calendar.csv`, and `sell_prices.csv` into `data/raw/m5/`.
-3. **Colab Python/wheel compatibility not yet verified:** `pyproject.toml` pins all 26 exact versions under `requires-python = ">=3.12,<3.13"` (including `cloudpickle==3.1.3`, `fsspec==2026.9.0`, `numba==0.68.1`, `llvmlite==0.50.0`, `statsmodels==0.15.0` added in Part A). Must verify `pip install -e .` and Python minor version on actual Google Colab runtime in Step 4.
-4. **`pydantic-settings==2.16.4` pinned but unused:** `src/replenish/config.py` uses `pydantic.BaseModel` + `yaml` + `os.environ` directly. Keep pinned (do not modify pins without approval).
-5. **Config keys for Step 3:** Discount-rate band boundaries for statistical-model category promo uplift will be added to `configs/default.yaml` & `config.py` in Step 3 once confirmed. *(Bulk-order detection, synthetic lead-time range `[5, 14]`, `max_discount`-only overlap, and 90-day discontinued warning were resolved in Part A.)*
-6. **`chinesecalendar` year coverage:** `chinesecalendar==1.12.1` supports **2004–2027**. `build_chinese_calendar()` fails loudly with a clear `ValueError` for unsupported years rather than silently treating them as non-holidays; the pin will need an annual user-approved bump when future State Council schedules publish.
+1. **Git:** Initialized. Remote `origin` is set and `main` is pushed (commit `2b92283 "Step1-2"`). The POS adapter work and 2026-12-10 audit fixes (`pos_sales_adapter.py`, `pos_food_rules.yaml`, `scripts/build_pos_quality_report.py`, `test_pos_sales_adapter.py`, edits to `config.py`/`default.yaml`/`dto.py`/`schemas.py`/`promotions.py`/`quality.py`/`cleaning.py`/`import_service.py`/`templates.py`) are **uncommitted**. No real POS file or processed output is tracked (all under git-ignored `data/raw/` and `data/processed/`).
+2. **Real store operational tables still missing:** `data/raw/real_sales/` provides 2023–2025 real POS sales (moved out of tracked `data/samples/` to git-ignored `data/raw/` to protect customer PII), but does NOT include `inventory_ledger`, `purchase_orders`, `product_barcodes`, `bundle_components`, `sku_mapping`, `promotions`/`promotion_scopes`, or `products` categories/pack sizes/MOQs. `data/samples/templates/` remains ready for store-owner collection.
+3. **Kaggle M5 raw CSVs not downloaded:** `data/samples/m5_sample/` remains in place for multi-store & dense/regular demand test coverage.
+4. **Colab Python/wheel compatibility not yet verified:** `pyproject.toml` pins all 26 exact versions under `requires-python = ">=3.12,<3.13"`. Must verify `pip install -e .` on Google Colab runtime in Step 4.
+5. **`pydantic-settings==2.16.4` pinned but unused:** Keep pinned (do not modify pins without approval).
+6. **Config keys for Step 3:** Discount-rate band boundaries for statistical-model category promo uplift will be added to `configs/default.yaml` & `config.py` in Step 3 once confirmed.
+7. **`chinesecalendar` year coverage:** `chinesecalendar==1.12.1` supports **2004–2027**. `build_chinese_calendar()` raises `ValueError` for unsupported years.
 
 ### 7.3 Unresolved Business Assumptions & Open Questions **[ASSUMPTION / OPEN QUESTION]**
-*(All Step 2 open questions — `promotion_scopes` matching, stockout-zero LightGBM mask + causal 28-day median imputation, discontinued `is_active == False` + 90d WARNING, fractional daily set demand conversion, and `buy_with_gift` per-unit consumption — were **confirmed and implemented in Step 2**.)*
+*(Organized so the user can share Store-Owner questions externally before starting Step 3.)*
 
-Confirm the remaining items before implementing Steps 3, 5, and 6:
+- **For Store Owner / Business Verification (Real 2023–2025 POS Data):**
+  1. **All blank-`实收` lines (945 non-return sold lines across all payment types; ~22.1% of Tupperware sold quantity):** Only 43 non-return lines carry an explicit gift marker (`赠`/`送`); the remaining 902 blank-`实收` lines are currently flagged `is_unpriced = True, is_gift = False` and kept in training under the **PROVISIONAL** default `pos_import.blank_received_policy = "unpriced"` (breakdown by `支付类型`: `个人微信` 480, `现金` 165, `储值` 107, `个人支付宝` 80, `欠款记账` 28, `现金收款` 18, etc.). Confirm for each case (both mixed orders and all-blank orders) whether blank-`实收` lines are real sales, free gifts, or bundle items whose price was absorbed on another line.
+  2. **`储值` (stored value) & `预存` (prepaid pickup) lines:** 107 blank-`实收` sold lines were paid via `储值` (plus mixed `储值 + ...` lines) and several items are prepaid pickups (`预存吸吸罐`, `预存迷你保鲜圆碗3件套`, `便携榨汁杯` pickups). Confirm whether `储值` / `预存` blank-`实收` lines represent real customer demand (validating `blank_received_policy = "unpriced"`) and how prepaid deposits vs. final pickups are recorded in POS so demand is not double-counted.
+  3. **Meaning of the `折扣` column (718 daily sales rows / ~945 raw paid lines, e.g., `5.8折`, `7折`, `9折`):** Currently parsed into `sales.discount_rate` and NOT auto-classified as promotions. Which discount levels/patterns represent **store promotions** (to feed into `promotions`), and which represent **member/VIP or staff pricing** (everyday tiered pricing, not promotional events)?
+  4. **Borderline `food` vs. regular Tupperware items (`configs/pos_food_rules.yaml`):** Confirm whether condiments (`小鲜侣`, `菌菇调味汁`, `酱油心生`) belong in `food` (no SKU) or regular purchasable `products`, and whether Tupperware-branded nutrition items (`蛹虫草朝鲜蓟饮品`, `综合益生菌`, `即食燕窝`, `灵芝孢子粉`, `代餐粉`) should remain regular Tupperware SKUs.
+  5. **Duplicate product names (`sku_mapping`):** Confirm merging variants such as `洗洁精618` / `洗洁精_480ml`, `薰衣草味洗衣液` / `薰衣草洗衣液`, `油污净618` / `油污净`, `衣喷净618` / `衣喷净_少一瓶`, `玫瑰花味洗衣液` / `玫瑰洗衣液_480ml`, `多功能清洁剂` / `多功能清洁剂（送0）`, `维C泡腾片` / `维C泡腾片_10片`, `胶原蛋白肽燕窝风味饮品` / `_50ml`, `山茶酵素餐具净` / `山茶酵素洗洁精`.
+  6. **Fractional factory-set sales (e.g. `0.5` / `0.25` / `0.33` of 2-/4-/6-piece sets):** Confirm whether broken sets are recorded as fractional set quantities directly in POS (so set-level forecasting already captures them) or also need component-level `bundle_components`.
+  7. **Returns (`数量 < 0` or `订单状态 == '退货'`, 63 rows total):** Confirm treating the 1 unmarked 2024 negative-qty row (`订单编号=1007137`, `晶彩MAX水杯`, `-1`) as a return, and whether returns default to `is_resalable = True`.
+  8. **Missing operational tables:** Confirm timeline/availability of opening stocktake (`inventory_ledger`), `purchase_orders`, `products` categories/`pack_size`/`moq`/`lead_time_days`, and confirmed historical `promotions` (37 remaining unrecorded price-drop candidates flagged).
 
-- **Before Step 3 (Forecasting):**
-  1. **Discount-rate bands for statistical-model promo uplift:** Confirm band boundaries (e.g., `(0, 10%]`, `(10%, 20%]`, `(20%, 30%]`, `>30%`) and fallback when a category has no historical promos in a band (e.g., all-category average or `1.0x` with an uncertainty warning).
-  2. **Routing rule for regular SKUs with upcoming promos:** Confirm "upcoming promotion" means any confirmed promo overlapping the 28-day forecast horizon, and how backtesting evaluates ETS vs. LightGBM on cutoff windows with vs. without promos.
-- **Before Step 5 (Replenishment):**
-  3. **Promo stock-up alert trigger rule:** Trigger `"promo_stock_up"` when a confirmed future promo starts within `lead_time + buffer_days + review_period` and projected inventory before `promo.start_date` cannot cover promo-period forecasted demand + safety stock?
-- **Before Step 6 (Streamlit UI):**
-  4. **Persisting manual confirmations from Data Import UI:** Store merchant confirmations for suspected bulk orders and suspected promotions as local Parquet/JSON override files under `data/processed/` (later migrating to Postgres columns)?
+- **Technical / Modeling Confirmations Before Step 3 (Forecasting):**
+  9. **Discount-rate bands for statistical-model promo uplift:** Confirm band boundaries `(0, 10%]`, `(10%, 20%]`, `(20%, 30%]`, `>30%` and fallback (all-category average → `1.0x` + uncertainty warning).
+  10. **Routing rule for regular SKUs with upcoming promos:** Confirm "upcoming promotion" = any confirmed promo overlapping the 28-day forecast horizon, and backtesting evaluates all candidate models + auto-routed `ForecastEngine` across all cutoffs.
+- **Before Step 5 (Replenishment) & Step 6 (Streamlit UI):**
+  11. **Promo stock-up alert trigger rule:** Trigger `"promo_stock_up"` when a confirmed future promo starts within `lead_time + buffer_days + review_period` and projected stock before `promo.start_date` cannot cover promo demand + safety stock?
+  12. **Persisting manual confirmations in Data Import UI:** Store merchant confirmations for suspected bulk orders & suspected promotions as local Parquet/JSON overrides under `data/processed/`?
+
+### 7.4 Audit of POS Adapter (2026-12-10) & Resolution Status **[VERIFIED against raw files & code]**
+All 6 audit findings have been **RESOLVED** (verified with `pytest` 33/33, `ruff`, and re-run of `scripts/build_pos_quality_report.py` on `data/raw/real_sales/`):
+
+1. **Blank `实收` treated as gift → RESOLVED (PROVISIONAL default):** `is_gift=True` is now set ONLY when the line has an explicit gift name/remark marker AND `实收` is blank or 0. Unmarked blank-`实收` lines are governed by `pos_import.blank_received_policy` (`"unpriced"` | `"gift"`; default `"unpriced"` — **PROVISIONAL** until the store owner confirms `储值`/`预存` and blank-`实收` semantics, NOT treated as confirmed). Under `"unpriced"`, unmarked blank-`实收` lines set `is_unpriced=True, is_gift=False` and remain in training (`cleaning.py` preserves their quantities while masking 0 price before price ffill). Blank/zero-`实收` counts by `支付类型` are emitted flag-only in `DataQualityReport.blank_received_by_payment`.
+   - **Gift share of sold quantity (non-return), before vs. after:**
+     - Tupperware `sales` only: **22.77%** (`1,362.50 / 5,983.08`) → **0.70%** (`42.00 / 5,983.08`), with `1,320.50` units (`22.07%`) flagged `is_unpriced=True`.
+     - Combined `sales + food`: **20.02%** (`1,408.50 / 7,036.03`) → **0.90%** (`63.00 / 7,036.03`).
+2. **`折扣` column ignored → RESOLVED:** `parse_chinese_discount()` parses Chinese discounts (e.g. `"5.8折" -> 0.42`) into nullable `sales.discount_rate` (718 daily sales rows populated; NOT classified as promotions or member/staff pricing yet). `detect_suspected_promotions()` now runs price-drop inference ONLY on SKU-days without a recorded `discount_rate` (flag-only suspected promotions dropped from **389 → 37**).
+3. **Paid lines flagged as gifts → RESOLVED:** Lines with `实收 > 0` are strictly **never** marked as gifts (`is_gift=False, is_unpriced=False, gift_annotation=None`), regardless of name or remark.
+4. **Free-text `商品备注` persisted → RESOLVED:** Removed `remark` column from `FoodRecord` and `FOOD_SCHEMA` (strict Pandera check rejects `remark`). `gift_annotation` now stores only standardized matched marker tags (e.g. `"gift_remark_marker:赠"`), never raw remark text.
+5. **`quality_report.html` not reproducible → RESOLVED:** Moved HTML report generation to [`scripts/build_pos_quality_report.py`](scripts/build_pos_quality_report.py) outside `src/replenish/`; verified zero `plotly` or `streamlit` imports in `src/replenish/`.
+6. **Mutually-exclusive report counts → RESOLVED:** `scripts/build_pos_quality_report.py` reports mutually exclusive sales categories summing exactly to `2,822`: `sold_paid=1,888 + sold_unpriced=848 + sold_gift=27 + ret_paid=38 + ret_unpriced=21 + ret_gift=0 = 2,822`.
 
 ---
 
@@ -438,15 +468,17 @@ Follow the approved step order strictly; after each step, show how to run it and
 | :--- | :--- | :--- |
 | `.\.venv\Scripts\python.exe --version` | **Passed** (`Python 3.12.16`) | Created via `python -m uv venv .venv --python 3.12` |
 | `.\.venv\Scripts\replenish.exe --version` | **Passed** (`tupperware-replenish 0.1.0`) | Version sourced from `replenish.__version__` |
-| `.\.venv\Scripts\pytest.exe -v` | **Passed** (`26 passed in 4.00s`, 0 warnings) | All 5 test files covering Step 1 + Part A + all Step 2 modules |
-| `.\.venv\Scripts\ruff.exe check src tests` | **Passed** (`All checks passed!`) | Zero lint errors |
+| `.\.venv\Scripts\pytest.exe -v` | **Passed** (`33 passed in 4.80s`, 0 warnings) | All 6 test files covering Step 1 + Part A + Step 2 + POS fixes 1–4 |
+| `.\.venv\Scripts\ruff.exe check src tests scripts` | **Passed** (`All checks passed!`) | Zero lint errors across `src/`, `tests/`, and `scripts/` |
 | Installed vs. pinned versions (all 26 pins) | **Passed** | Includes Part A pins: `cloudpickle==3.1.3`, `fsspec==2026.9.0`, `numba==0.68.1`, `llvmlite==0.50.0`, `statsmodels==0.15.0` |
+| `.\.venv\Scripts\python.exe scripts\build_pos_quality_report.py` | **Passed** | 526 products, 2,822 daily sales rows (`sold_paid=1888, sold_unpriced=848, sold_gift=27, ret_paid=38, ret_unpriced=21, ret_gift=0`), 718 recorded-discount rows, 37 unrecorded suspected promos, 945 blank-received lines reported by `支付类型`, 674 `food` rows (16 gifts, 15 unpriced), `has_errors=False`, HTML written to `data/processed/real_sales_2023_2025/quality_report.html` |
 | `import_m5` on `data/samples/m5_sample` | **Passed** | 1,999 panel rows, 6 detected stockout days, 14 inferred price-drop promos |
 | `import_real_files` on `data/samples/templates` | **Passed** | All 10 store-owner Excel templates validated with `has_errors=False` |
-| Zero `streamlit` imports in `src/replenish/` | **Passed** | Verified via `Select-String` (docstring references only) |
+| Zero `plotly` / `streamlit` imports in `src/replenish/` | **Passed** | Verified via `Select-String` (docstring mentions only) |
 
 ### Not Verified / Pending
 - Steps 3–7 code & tests (not yet implemented).
-- Git initialization & private GitHub push (not yet performed).
+- Store-owner confirmation of **PROVISIONAL** `blank_received_policy = "unpriced"`, `储值`/`预存` semantics, and `折扣` classification (Section 7.3).
+- Committing the POS adapter + audit-fix changes to Git.
 - Google Colab Linux `pip install -e .` parity with pinned `pyproject.toml` versions (pending Step 4).
 - Kaggle M5 raw CSV ingestion on full dataset (pending user download into `data/raw/m5/`).
