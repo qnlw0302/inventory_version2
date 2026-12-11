@@ -57,13 +57,17 @@ def test_load_default_config_and_env_override(monkeypatch, tmp_path: Path) -> No
 
     repo_root = Path(__file__).resolve().parents[1]
     cfg = load_config()
+    assert cfg.ims.default_store_id == "MAIN_STORE"
+    assert cfg.ims.default_store_display_name == "主门店"
+    assert cfg.ims.timezone == "Asia/Shanghai"
+    assert cfg.ims.backup_keep_last == 30
     assert cfg.forecasting.horizon_days == 28
     assert cfg.forecasting.promo_overlap_strategy == "max_discount"
     assert cfg.data_quality.bulk_order_median_multiplier == 5.0
     assert cfg.data_quality.bulk_order_std_multiplier == 4.0
     assert cfg.data_quality.bulk_order_min_qty == 5
     assert cfg.data_quality.discontinued_warning_no_sales_days == 90
-    assert cfg.pos_import.blank_received_policy == "unpriced"
+    assert cfg.pos_import.blank_received_policy == "gift"
     assert cfg.replenishment.default_lead_time_days == 7
     assert cfg.replenishment.po_lead_time_min_count == 3
     assert cfg.replenishment.po_lead_time_window == 10
@@ -71,13 +75,19 @@ def test_load_default_config_and_env_override(monkeypatch, tmp_path: Path) -> No
     assert cfg.replenishment.dead_stock_no_sales_days == 90
     assert cfg.m5.synthetic_lead_time_range == (5, 14)
     assert cfg.paths.data_dir == repo_root / "data"
+    assert cfg.paths.db_path == repo_root / "data" / "ims.db"
+    assert cfg.paths.backups_dir == repo_root / "data" / "backups"
 
     custom_data = tmp_path / "drive_data"
     custom_forecasts = tmp_path / "drive_forecasts"
+    custom_db = tmp_path / "custom" / "store.db"
     monkeypatch.setenv("REPLENISH_DATA_DIR", str(custom_data))
     monkeypatch.setenv("REPLENISH_FORECASTS_DIR", str(custom_forecasts))
+    monkeypatch.setenv("REPLENISH_DB_PATH", str(custom_db))
 
     overridden = load_config()
     assert overridden.paths.data_dir == custom_data
     assert overridden.paths.raw_m5_dir == custom_data / "raw" / "m5"
     assert overridden.paths.forecasts_dir == custom_forecasts
+    assert overridden.paths.db_path == custom_db
+    assert overridden.paths.backups_dir == custom_data / "backups"

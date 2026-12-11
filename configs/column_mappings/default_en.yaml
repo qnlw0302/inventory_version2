@@ -2,9 +2,17 @@
 products:
   sku: sku
   name: name
+  brand: brand
   category: category
+  spec: spec
+  unit_of_measure: unit_of_measure
+  pieces_per_set: pieces_per_set
+  pieces_per_set_confirmed: pieces_per_set_confirmed
+  status: status
+  is_inventory_tracked: is_inventory_tracked
   cost: cost
   price: price
+  default_piece_price: default_piece_price
   lead_time_days: lead_time_days
   pack_size: pack_size
   moq: moq
@@ -23,6 +31,8 @@ sku_mapping:
   raw_code: raw_code
   sku: sku
   source_system: source_system
+  alias_unit: alias_unit
+  status: status
 
 bundle_components:
   bundle_sku: bundle_sku

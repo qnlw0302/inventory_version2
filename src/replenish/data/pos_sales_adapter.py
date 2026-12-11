@@ -4,9 +4,10 @@ Reads raw POS Excel files non-destructively (using only already-pinned ``pandas`
 and ``openpyxl``), strips customer PII (``会员名称``, ``会员电话``) immediately on
 read, never persists raw free-text ``商品备注`` (storing only standardized matched
 gift marker tags), parses recorded ``折扣`` (e.g. ``"5.8折" -> 0.42``), applies
-the configured ``blank_received_policy`` (PROVISIONAL default ``"unpriced"``),
-routes non-Tupperware homemade food/service items into the dedicated ``food``
-object (no ``sku``), and builds a Pandera-validated ``UnifiedDataset``.
+the confirmed ``blank_received_policy`` (default ``"gift"``), applies the scoped
+``-1`` shortage rule (``数量 == -1`` AND ``订单状态 != '退货'`` -> quantity 0 with
+traceable note), preserves legacy ``food``/``service`` routing for Phase 2
+compatibility, and builds a Pandera-validated ``UnifiedDataset``.
 """
 
 from __future__ import annotations
@@ -163,20 +164,26 @@ def _read_single_pos_excel(path: Path) -> pd.DataFrame:
 class PosSalesDataSource:
     """Reads real Chinese POS sales Excel files into ``UnifiedDataset`` + dedicated ``food`` table.
 
-    Confirmed / provisional POS rules:
+    Confirmed POS rules:
     1. **Paid lines (`实收 > 0`) are NEVER gifts**, regardless of item name or remark.
     2. **Blank or 0 `实收` lines:**
-       - ``is_gift=True`` ONLY when explicitly marked (gift name marker or gift remark marker).
-       - Otherwise governed by ``blank_received_policy``:
-         - ``"unpriced"`` *(PROVISIONAL default until store owner confirms 储值 / 预存 lines)*:
-           sets ``is_unpriced=True, is_gift=False`` and keeps them in training by default.
-         - ``"gift"``: sets ``is_gift=True, is_unpriced=False``.
-    3. **Recorded `折扣` column** (e.g. ``"5.8折" -> 0.42``) is parsed into ``sales.discount_rate``
-       without classifying it as promotions or member/staff pricing yet.
-    4. **Free-text `商品备注` is NEVER persisted**; only the standardized matched gift marker tag
-       (e.g. ``"gift_remark_marker:赠"``) is stored in ``gift_annotation``.
-    5. Blank-``实收`` line counts by ``支付类型`` are summarized into
-       ``extra_features["pos_blank_received_by_payment"]`` for flag-only Data Quality reporting.
+       - Prepaid/non-tracked ``service`` items (e.g. ``预存99送迷你密封圆罐``) stay
+         services and are NOT classified as gifts because of ``"送"`` in their name.
+       - For products/foods, ``is_gift=True`` when explicitly marked (gift name or
+         remark marker) OR under the confirmed default ``blank_received_policy="gift"``.
+       - When ``blank_received_policy="unpriced"`` is explicitly requested for
+         sensitivity analysis, unmarked blank-``实收`` lines get ``is_unpriced=True,
+         is_gift=False``.
+    3. **Scoped ``-1`` rule:** ``数量 == -1`` AND ``订单状态 != '退货'`` (an old
+       stocktake shortage, e.g. order ``1007137``) is treated as quantity ``0`` with
+       a traceable record in ``extra_features["pos_scoped_shortage_notes"]`` and
+       original values preserved. Rows with ``订单状态 == '退货'`` stay real returns.
+    4. **Recorded `折扣` column** (e.g. ``"5.8折" -> 0.42``) is parsed into
+       ``sales.discount_rate`` without classifying it as a promotion or member tier.
+    5. **Free-text `商品备注` is NEVER persisted**; only the standardized matched gift
+       marker tag (e.g. ``"gift_remark_marker:赠"``) is stored in ``gift_annotation``.
+    6. Blank-``实收`` line counts by ``支付类型`` are summarized into
+       ``extra_features["pos_blank_received_by_payment"]`` for flag-only reporting.
     """
 
     def __init__(
@@ -289,19 +296,40 @@ class PosSalesDataSource:
         sales_rows: list[dict[str, Any]] = []
         food_rows: list[dict[str, Any]] = []
         blank_received_records: list[dict[str, Any]] = []
+        scoped_shortage_records: list[dict[str, Any]] = []
         prod_cost_obs: dict[str, list[float]] = {}
         prod_price_obs: dict[str, list[float]] = {}
 
         for row in work.itertuples(index=False):
             qty_raw = float(row.pos_qty)
             status_val = None if pd.isna(row.pos_status) else str(row.pos_status)
+            item_name = str(row.pos_item_name)
+            order_id = str(row.pos_order_id)
+
+            # Scoped "-1" rule (Confirmed): 数量 == -1 NOT marked as 退货 is an old
+            # stocktake shortage -> apply quantity 0 with traceable original record.
+            if qty_raw == -1.0 and status_val != "退货":
+                scoped_shortage_records.append(
+                    {
+                        "date": row.pos_date,
+                        "order_id": order_id,
+                        "item_name": item_name,
+                        "raw_qty": qty_raw,
+                        "applied_qty": 0.0,
+                        "raw_received": (
+                            None if pd.isna(row.pos_received) else float(row.pos_received)
+                        ),
+                        "order_status": status_val,
+                        "note": "scoped_minus_one_shortage_zeroed",
+                    }
+                )
+                continue
+
             is_return = bool(qty_raw < 0 or status_val == "退货")
             qty_abs = abs(qty_raw)
             if qty_abs == 0.0:
                 continue
 
-            item_name = str(row.pos_item_name)
-            order_id = str(row.pos_order_id)
             spec = None if pd.isna(row.pos_spec) else str(row.pos_spec)
             remark = None if pd.isna(row.pos_remark) else str(row.pos_remark)
             payment_type = "<blank>" if pd.isna(row.pos_payment) else str(row.pos_payment)
@@ -314,17 +342,22 @@ class PosSalesDataSource:
                 None if pd.isna(row.pos_discount_rate) else float(row.pos_discount_rate)
             )
 
+            food_cat = self.rules.classify_item(item_name)
+
             # Match standardized markers only — raw free-text `remark` is NEVER persisted.
+            # Confirmed Section 3.1: "送" in a prepaid service name describes the deposit
+            # offer; service lines stay non-tracked services, never gifts.
             matched_markers: list[str] = []
-            for marker in self.rules.gift_name_markers:
-                if marker in item_name:
-                    matched_markers.append(f"gift_name_marker:{marker}")
-                    break
-            if remark is not None:
-                for marker in self.rules.gift_remark_markers:
-                    if marker in remark:
-                        matched_markers.append(f"gift_remark_marker:{marker}")
+            if food_cat != "service":
+                for marker in self.rules.gift_name_markers:
+                    if marker in item_name:
+                        matched_markers.append(f"gift_name_marker:{marker}")
                         break
+                if remark is not None:
+                    for marker in self.rules.gift_remark_markers:
+                        if marker in remark:
+                            matched_markers.append(f"gift_remark_marker:{marker}")
+                            break
 
             # Rule 2: A line with 实收 > 0 is NEVER a gift, regardless of name or remark.
             is_paid = received is not None and received > 0.0
@@ -333,6 +366,11 @@ class PosSalesDataSource:
                 is_unpriced = False
                 gift_annotation = None
                 unit_price = round(received / qty_abs, 4)
+            elif food_cat == "service":
+                is_gift = False
+                is_unpriced = True
+                gift_annotation = None
+                unit_price = 0.0
             else:
                 # Rule 1: 实收 is blank or 0
                 if matched_markers:
@@ -341,7 +379,6 @@ class PosSalesDataSource:
                     gift_annotation = "; ".join(matched_markers)
                     unit_price = 0.0
                 elif self.blank_received_policy == "unpriced":
-                    # PROVISIONAL default: keep in training, mark is_unpriced=True, is_gift=False
                     is_gift = False
                     is_unpriced = True
                     gift_annotation = None
@@ -351,8 +388,6 @@ class PosSalesDataSource:
                     is_unpriced = False
                     gift_annotation = "blank_received_policy:gift"
                     unit_price = 0.0
-
-            food_cat = self.rules.classify_item(item_name)
 
             # Record blank/zero-received non-return lines by 支付类型 for Data Quality Report
             if not is_paid and not is_return:
@@ -539,6 +574,8 @@ class PosSalesDataSource:
             br_summary["explicit_gift_lines"] = br_summary["explicit_gift_lines"].astype("int64")
             br_summary["food_lines"] = br_summary["food_lines"].astype("int64")
             extra_features["pos_blank_received_by_payment"] = br_summary
+        if scoped_shortage_records:
+            extra_features["pos_scoped_shortage_notes"] = pd.DataFrame(scoped_shortage_records)
 
         dataset = UnifiedDataset(
             products=products_df,

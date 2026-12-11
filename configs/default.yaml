@@ -8,6 +8,15 @@ paths:
   processed_dir: "data/processed"
   forecasts_dir: "data/forecasts"
   samples_dir: "data/samples"
+  db_path: "data/ims.db"
+  backups_dir: "data/backups"
+  product_classification_path: "configs/product_classification.yaml"
+
+ims:
+  default_store_id: "MAIN_STORE"
+  default_store_display_name: "主门店"
+  timezone: "Asia/Shanghai"
+  backup_keep_last: 30
 
 forecasting:
   horizon_days: 28
@@ -31,10 +40,9 @@ data_quality:
   discontinued_warning_no_sales_days: 90
 
 pos_import:
-  # PROVISIONAL default ("unpriced") until store owner confirms whether blank-实收
-  # lines (including 储值 / 预存 pickups) are real sales or free gifts.
-  # Allowed values: "unpriced" | "gift"
-  blank_received_policy: "unpriced"
+  # Confirmed by store owner (2026-12-11): blank / "-" in 实收 = free gift
+  # (0 revenue; outbound gift reduces stock). Allowed values: "gift" | "unpriced".
+  blank_received_policy: "gift"
 
 replenishment:
   default_lead_time_days: 7

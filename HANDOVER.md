@@ -1,6 +1,6 @@
 # Project Handover Document — Tupperware Inventory Management, Forecasting & Replenishment System
 
-> **Purpose:** Complete, self-contained handover for a new assistant or engineer with **no prior conversation history** to continue development immediately from **Phase 1 IMS Milestone I1** (after user approves Part A design).
+> **Purpose:** Complete, self-contained handover for a new assistant or engineer with **no prior conversation history** to continue development immediately from **Phase 1 IMS Milestone I2** (Milestone **I1** is COMPLETE and VERIFIED; awaiting user review before starting I2).
 >
 > **Scope Change (2026-12-11):** Phase 1 now prioritizes a working **Inventory Management System (IMS)** backed by SQLite with **manual sales entry** as the primary channel (see [docs/ims_phase1_spec.md](docs/ims_phase1_spec.md)). Forecasting, ML training, automated statistical replenishment, and mobile barcode scanning are **Deferred to Phase 2** (NOT deleted; all existing Step 1–2 code, tests, docs, and processed data are preserved intact).
 >
@@ -64,9 +64,17 @@ Key operational realities confirmed by the store owner (2026-12-11):
 
 ## 3. Completed Features and Functionality
 
-**Step 1 (including Part A fixes) and Step 2 are COMPLETE and VERIFIED.**
+**Step 1 (including Part A fixes), Step 2, Part A Spec, and Phase 1 IMS Milestone I1 are COMPLETE and VERIFIED.**
 
 ### Completed & Verified **[VERIFIED]**
+0. **Phase 1 IMS — Milestone I1 (Product Master, SQLite Schema, Config Rules & POS Draft Seeder):**
+   - `src/replenish/storage/sqlite_store.py`: 10-table SQLite schema (`PRAGMA foreign_keys = ON`, WAL mode, 1:1 Postgres-compatible, all quantities stored as `INTEGER` base units), **mandatory `BEFORE UPDATE` & `BEFORE DELETE` append-only triggers on `inventory_ledger`**, `uq_one_opening_stocktake_per_store`, `transaction()` context manager, and online `sqlite3.Connection.backup()` API writing `ims_YYYYMMDD_HHMMSS.db` to `data/backups/` (at most once per local day when `force=False`; retains last 30).
+   - `src/replenish/domain/units.py`: exact `Decimal` integer base-unit conversions (`to_base_int`, `from_base_int`, `sets_and_pieces_to_base_int`), `"X 套 + Y 件"` / `"X 盒 + Y 瓶"` / `"1.4 斤"` display formatting (`format_stock_display`), `default_single_piece_price()`, and `Asia/Shanghai` (`+08:00`) local timezone helpers (`now_local`, `now_local_iso`, `local_date`, `local_date_iso`).
+   - `src/replenish/domain/enums.py`: extended `MovementReason` (`+gift_out`, `damaged_writeoff`, `manual_adjustment`), `POStatus` (`+partially_received`), and added `StockStatus`, `ProductStatus`, `MappingStatus`, `AliasUnit`, `RecordSource`.
+   - `configs/product_classification.yaml` + `configs/default.yaml` + `src/replenish/config.py` + `.gitignore`: config-driven brands/SKU prefixes/Chinese UI labels (`Tupperware/TW/特百惠`, `佐不凡/ZBF/佐不凡`, `蜗品/WP/蜗品`, `Homemade/HM/自制食品`, `Service/SV/服务`), all 16 confirmed merges, all 3 `佐不凡` box-vs-bottle sets (`1 box = 4 bottles`), `蜗品浴巾`/`蜗品洗发水`, homemade weight vs. count food rules, `ImsConfig` (`MAIN_STORE`, `主门店`, `Asia/Shanghai`, `backup_keep_last=30`), `REPLENISH_DB_PATH` & `REPLENISH_BACKUPS_DIR`, `.gitignore` for `*.db`/`data/backups/`, and confirmed `pos_import.blank_received_policy = "gift"` (PROVISIONAL removed).
+   - `src/replenish/services/product_service.py`: `ProductService` with system-generated brand-prefixed SKUs (rejects product names as SKU), authoritative `status` (`is_active` derived), fast search (SKU/name/brand/spec/barcode/confirmed alias), Amendment B confirmation gate (`assert_ready_for_stock_movement`), field locking after first ledger entry (`ProductLockedError`), atomic `rebase_product_units()`, barcode & `sku_mapping` management (`alias_unit` `'set'`/`'piece'`/`'base'` + `status` `'pending'`/`'confirmed'`/`'rejected'`; pending never auto-applied), Excel template import (`import_products_from_excel`), and `seed_draft_catalog_from_pos()` with multi-sheet owner review workbook export & Section 3.5 `"needs unit decision"` / unconfirmed-set detection.
+   - Updated `domain/schemas.py` (`SKU_MAPPING_SCHEMA` + `alias_unit`, `status`), `domain/transformations.py` (`apply_sku_mapping` applies only `status == 'confirmed'`), `data/file_adapter.py`, `configs/column_mappings/*.yaml`, `data/pos_sales_adapter.py` (confirmed `blank_received_policy="gift"`, scoped `-1` shortage rule, prepaid service `"送"` rule), and regenerated `data/samples/templates/*.xlsx`.
+   - **Tests:** 44 tests passing across 7 test files (including 10 new tests in `tests/test_ims_i1.py` + 1 new scoped `-1`/service test in `tests/test_pos_sales_adapter.py`).
 1. **Step 1 & Part A (Environment, Packaging & Config):**
    - Created `.venv` (Python `3.12.16`) via `uv`, installed all pinned core/UI/dev dependencies including serialization & runtime pins (`cloudpickle==3.1.3`, `fsspec==2026.9.0`, `numba==0.68.1`, `llvmlite==0.50.0`, `statsmodels==0.15.0`), and installed editable `tupperware-replenish`.
    - Configured `pyproject.toml` (26 exact pins), `.gitignore`, `configs/default.yaml`, and `configs/column_mappings/{default_en,example_zh}.yaml`.
@@ -253,26 +261,36 @@ Every business rule and technical decision is assigned **exactly one** status be
 | **C16** | **Free-Form Discounts** | Discounts are free-form per sale set by the owner. Store original discount (`discount_raw` + parsed `discount_rate`); never auto-classify a discount % as a promotion; no discount bands, uplift, or member tiers in Phase 1. |
 | **C17** | **POS Daily Business Summary Not Authoritative** | Stored-value deposit, stored-value consumption, merchandise sale, and reported POS daily revenue are distinct concepts. Preserve original records; do not alter historical amounts. |
 | **C18** | **Duplicate SKU Policy** | Never auto-merge duplicate SKU names; keep in `sku_mapping` review queue (`pending`/`confirmed`/`rejected`). |
-| **C19** | **PII & Free-Text Protection** | Drop customer PII (`会员名称`, `会员电话`) on POS read; never persist raw free-text `商品备注`. Never commit `data/raw/`, `data/processed/`, or `*.db`. |
+| **C19** | **PII & Free-Text Protection** | Drop customer PII (`会员名称`, `会员电话`) on POS read; never persist raw free-text `商品备注`. Never commit `data/raw/`, `data/processed/`, `data/backups/`, or `*.db`. |
 | **C20** | **Engineering & Dependency Guardrails** | Zero `streamlit`/`plotly` imports in `src/replenish/`; IMS never imports `forecasting`/`evaluation`; no new dependencies or pin upgrades without approval; `pytest` + `ruff` must pass. |
+| **C21** | **Store ID & Stable Prefixed SKUs** | `store_id = "MAIN_STORE"` (display name configurable). SKUs are system-generated stable codes with brand prefix + sequence (`TW-0001`, `ZBF-0001`, `WP-0001`, `HM-0001`, `SV-0001`), editable before first use. NEVER use product name as SKU; POS names stored as aliases in `sku_mapping (source_system='pos')`. |
+| **C22** | **In-Store Breakage & Negative Stock** | "Mark damaged" posts paired ledger entries (`sellable -q`, `damaged +q`) sharing `ref_id`; `damaged_writeoff` deducts from `damaged`. Negative stock warns and saves only with explicit confirmation + non-empty `note`. |
+| **C23** | **Streamlit Landing Page & Chinese Labels** | `app/Home.py` = **Sales Entry**; **Dashboard** is the first page in the sidebar. UI displays Chinese labels (`特百惠`, `佐不凡`, `蜗品`, `自制食品`, `服务`) while stored codes remain clean. |
+| **C24** | **Void Order Consistency** | "Void order" atomically posts reversing ledger entries for every line AND marks `sales.voided_at` + `void_reason` (excluded from reports & future training). Standalone ledger reversal is only for non-sales movements. |
+| **C25** | **Unit/Set Lock, Re-Base & Confirmation Gate (Updated)** | Weight/volume units strictly require `pieces_per_set == 1` (enforced at `create_product`/`update_product`/`rebase_product_units`). `pieces_per_set_confirmed = 1` is required before a SKU's first stock movement (opening stocktake included). Once a SKU has **any** transaction (`inventory_ledger`, `sales`, `purchase_orders`, or `stocktake_lines` incl. drafts — via `has_transactions()`), `sku`, `pieces_per_set`, and `unit_of_measure` are locked; changing them requires explicit `rebase_product_units()` passing explicit target quantities for **both `sellable` and `damaged`** stock (no auto-inference) + non-empty note, posting a separate traceable adjustment per `stock_status` in the same transaction. |
+| **C26** | **SQLite Online Backups & Append-Only Triggers** | Back up DB via `sqlite3` backup API on app start (at most once/day) and on demand to `data/backups/ims_YYYYMMDD_HHMMSS.db` (git-ignored; keep last 30). Mandatory `BEFORE UPDATE`/`BEFORE DELETE` triggers on `inventory_ledger` abort mutations. |
+| **C27** | **Stocktake As-Of & Partial Semantics** | Variance = counted qty − ledger sum **AS OF count timestamp** (not posting time). Partial stocktake adjusts only counted lines (never zeroes uncounted SKUs). One opening stocktake per store; `opening_balance` must be a SKU's first entry. |
+| **C28** | **Integer Base Units & Local Timezone** | ALL quantities across ledger/sales/POs/stocktakes/thresholds stored as **INTEGER** base units (count/set = pieces; weight/volume = integer milli-units, `1 斤 = 1000`); convert only at service/UI boundary. Timestamps use `Asia/Shanghai` (`+08:00`); business date = local date (never UTC). |
+| **C29** | **Authoritative Line Total, Exchange Money & Status** | `sales.line_total` is authoritative (`0` for gifts); store `entered_unit_price` & `display_unit` (`set`/`piece`/`base`); default piece price = `products.price / pieces_per_set` (or `default_piece_price`), editable. Exchange return records refund, replacement records price. `products.status` is authoritative (`is_active` derived as `status == 'active'`). POs accept sets/pieces and store integer base units. |
+| **C30** | **Product Identity, 16 Merges & Box-vs-Bottle `佐不凡`** | `sku_mapping` carries `alias_unit` (`set`/`piece`/`base`, default `base`). Size/content text (`10片`, `480ml`, `250ml`) is a `spec`, never UoM. All 16 duplicate pairs (`docs/ims_phase1_spec.md` Section 2.2) are confirmed merges (`source_system='pos'`, `status='confirmed'`); default `products.price` = regular (highest non-gift) POS price (`多功能清洁剂` confirmed `¥68`). `小鲜侣`, `酱油心生`, `菌菇调味汁` = `佐不凡` set products (`unit='盒'`, `pieces_per_set=4`, `confirmed=1`, default piece price `¥25`, displayed `"X 盒 + Y 瓶"`, `alias_unit='set'`/`'piece'`). `"送"` in prepaid service names stays non-tracked service. `衣喷净_少一瓶` = historical stocktake shortage recorded as gift of `衣喷净` (never create "少一瓶" SKUs). |
+| **C31** | **Discontinued Gift Packs / Combos & Future Sets** | All **38** historical gift-pack/combo SKUs (matching `礼包`, `礼盒`, `组合`, `伴手礼`, `体验装`, `宠粉`, `超值`, `巨惠`, `+`) are seeded `status='discontinued'` (records & aliases kept for history; excluded from opening stocktake template, sales-entry search defaults, and dashboard; reactivable on Products page). `私人定制巨惠套装43件套` (`pieces_per_set=43`, confirmed); `MM椭圆储藏超值6件套+椭圆4号2件套` kept as 1 discontinued historical SKU with note recording the 2 sets (`6 + 2`). Any new sets added later on the website are **normal products** with their own stock (`pieces_per_set`); component-deducting bundles are **Deferred** (`D07`). |
+| **C32** | **12 Confirmed `"_spec"` Merges** | All 12 `"_spec"` pairs (`不锈钢清洁剂`, `叶黄素酯饮品`, `居家乐收纳易`, `新冷冻超大保鲜盒2件套`, `时尚热力瓶`, `糖果保温杯-绿`, `缤纷冷冻中型保鲜套装4件套`, `艾珀斯易开盖保温杯-冰岛蓝`, `芝麻花生糖` unit `斤`, `莹彩随心杯 粉色/红/-绿`) are confirmed single SKUs (`spec` holds size text; `斤` is UoM; both POS names confirmed aliases). In existing DBs, `merge_duplicate_sku()` keeps the lower-numbered SKU and marks the other `discontinued` with a note pointing to the kept SKU. |
+| **C33** | **Scoped 6 Count-as-1 Products** | `玫瑰醋`, `苹果醋_2升纤巧壶`, `百香果蜜`, `冷冻饺子盒`, `凯蒂猫与小查姆随心杯套装`, `思丽康微波午餐3件套奶黄色，冰沙紫` are confirmed count-based `pieces_per_set=1`; historical POS fractions for **these 6 products only** are interpreted as `1` unit each (raw value preserved, traceable note). Other set products keep the split-set rule. |
+| **C34** | **Confirmed Brand / Exclusion Rules** | `姚淑先本草银耳`: `status='discontinued'` with note `"excluded by owner"` (history only; never in templates, search defaults, or dashboard). `金汤酱料`: `brand='佐不凡'`, `category='condiment'`, SKU `ZBF-0004`. `蜗品洗发水`: `brand='蜗品'`, `category='personal_care'`. `多功能清洁剂`: regular price `¥68`. |
 
-#### B. `Assumption` Items (Working Defaults to Confirm Before Part B)
+#### B. `Assumption` Items (Working Defaults)
 
 | ID | Topic | Working Assumption |
 | :--- | :--- | :--- |
-| **A01** | **Default `store_id`** | `"MAIN_STORE"` for this single-store Phase 1 deployment (matches existing `pos_food_rules.yaml`). |
-| **A02** | **SKU Format for New / Migrated Products** | Store owner provides canonical SKUs via template, or accepts readable auto-generated / name-based SKUs when seeding draft products from 2023–2025 POS catalog. |
-| **A03** | **In-Store Breakage (Sellable → Damaged)** | Marking an on-shelf sellable item as damaged posts a paired ledger adjustment (`sellable -qty` + `damaged +qty` sharing one `ref_id`); `damaged_writeoff` deducts from `damaged`. |
-| **A04** | **Negative-Stock Guard in Manual Entry** | Warn whenever an outbound entry would drive `sellable` stock `< 0`, and allow save only when the user explicitly confirms and enters a non-empty `note`. |
 | **A05** | **Set-Fraction Rounding Tolerance (Optional I6)** | In optional I6 POS import, `abs(qty * pieces_per_set - round(qty * pieces_per_set)) <= 0.05` posts integer pieces; larger deviations (e.g. `0.5 × 3 = 1.5`) route to `import_review_queue`. |
-| **A06** | **Streamlit Landing Page** | Open directly on **Sales Entry** (top-priority daily channel) or **Dashboard** with Sales Entry pinned first—confirm preference before I5. |
 
 #### C. `Unresolved` Items (Do NOT Block Phase 1 IMS)
 
 | ID | Topic | Notes |
 | :--- | :--- | :--- |
-| **U01** | **Duplicate SKU Name Merges** | Review queue only (`sku_mapping`, never auto-merged). Known candidates from 2023–2025 POS: `洗洁精618` / `洗洁精_480ml`, `薰衣草味洗衣液` / `薰衣草洗衣液`, `油污净618` / `油污净`, `衣喷净618` / `衣喷净_少一瓶`, `玫瑰花味洗衣液` / `玫瑰洗衣液_480ml`, `多功能清洁剂` / `多功能清洁剂（送0）`, `山茶酵素餐具净` / `山茶酵素洗洁精`, `维C泡腾片` / `维C泡腾片_10片`, `胶原蛋白肽燕窝风味饮品` / `_50ml`, `茶乐随心杯` / `茶乐随心杯_500ml`, `迷你保温杯` / `迷你保温杯_250ml`. |
+| **U01** | **Future Duplicate SKU Names** | All 16 initial merges (**C30**) and all 12 `"_spec"` merges (**C32**) are now confirmed (`0` pending merges on 2023–2025 POS catalog). Any future duplicate candidates stay in `sku_mapping (status='pending')`; never auto-merged. |
 | **U02** | **Component SKUs / Split-Set Bundle Breakdown** | Not built in Phase 1 IMS. Specific piece sold inside a split set is not tracked, and split pieces never auto-create component SKUs. Existing `domain/bundles.py` is preserved unused until resolved in a future phase. |
+| **U03** | **Remaining Active Unconfirmed `pieces_per_set` SKUs (91)** | All 6 `"needs unit decision"` items are now confirmed (**C33**). The remaining 91 active set SKUs with name-suggested `pieces_per_set` stay blocked by the `pieces_per_set_confirmed=1` gate; the owner confirms only those currently in stock before opening stocktake. |
 
 #### D. `Deferred` Backlog (Phase 2 — Preserved with Existing Notes, Not Deleted)
 
@@ -284,6 +302,7 @@ Every business rule and technical decision is assigned **exactly one** status be
 | **D04** | **Training-Oriented POS Cleaning & Historical Revenue Reconciliation** | Whether outbound gifts count as demand in forecasting training, suspected bulk-order / suspected-promo confirmation persistence in Data Import UI (previously proposed JSON/Parquet overrides under `data/processed/`), stored-value deposit vs. consumption vs. merchandise revenue reconciliation and dedup. |
 | **D05** | **Mobile Barcode Scanning & Backend Scaling** | FastAPI + PostgreSQL migration, Flutter app (web + iOS/Android) with barcode scanning for stocktaking and offline sync. (`product_barcodes` and Postgres-compatible SQLite schema are kept ready.) |
 | **D06** | **Lot-Level FIFO & Expiry Alerts** | Phase 1 stores nullable `expiry_date` on inbound movements and displays it in history; lot-level FIFO depletion and near-expiry alerting are deferred. |
+| **D07** | **Component-Deducting Bundles** | A bundle whose sale automatically deducts stock from separate component products is Deferred (do not build in Phase 1). New sets added by the owner are normal standalone products with their own `pieces_per_set` stock (**C31**). |
 
 ### 5.1 Unified Internal Data Schema (Phase 1 IMS Extensions + Phase 2 Compatibility)
 Validated with **Pandera** (DataFrame schemas) and **SQLite DDL** (`docs/ims_phase1_spec.md` Section 3). **Pydantic** is used only for config and DTOs.
@@ -394,15 +413,11 @@ Validated with **Pandera** (DataFrame schemas) and **SQLite DDL** (`docs/ims_pha
 ## 7. Existing Bugs, Gaps, and Unresolved Issues
 
 ### 7.1 Verified Bugs & Existing Code Conflicts **[VERIFIED]**
-- **Tests & Lint:** `pytest` 33/33 passed (0 warnings), `ruff check src tests scripts` 0 issues on checkpoint commit `a04901e`.
-- **Codebase Conflicts with Phase 1 IMS Plan (to be resolved in Part B, Milestones I1–I6; NOT touched in Part A):**
-  1. Legacy SKU-less `food` object (`domain/dto.py`, `domain/schemas.py`, `data/pos_sales_adapter.py`, `configs/pos_food_rules.yaml`, `services/import_service.py`) conflicts with **C06** (homemade foods are inventory-tracked normal SKUs). Non-destructive migration plan is in [docs/ims_phase1_spec.md](docs/ims_phase1_spec.md) Section 4.
-  2. `pos_import.blank_received_policy = "unpriced"` (PROVISIONAL) in `configs/default.yaml` & `config.py` conflicts with **C14** (confirmed `"gift"`, non-provisional).
-  3. Broad `qty_raw < 0` return check in `pos_sales_adapter.py` conflicts with **C15** (scoped `-1` non-return shortage = `0` rule for order `1007137`).
-  4. `domain/inventory.py` lacks `stock_status` (`sellable` vs. `damaged`) separation in `compute_on_hand_stock()`, skips non-resalable returns instead of posting to `damaged`, uses `reason='sale'` for gifts instead of `gift_out`, and lacks count-vs-weight validation & `"X 套 + Y 件"` formatting.
-  5. Existing Pandera schemas/enums lack new IMS fields (`products.brand/spec/unit_of_measure/pieces_per_set/pieces_per_set_confirmed/status/is_inventory_tracked`; `inventory_ledger.stock_status/expiry_date/note/source/import_batch_id` + 3 new reasons; `purchase_orders.received_qty` + `partially_received`; `sku_mapping.status`; `sales.order_ref/exchange_ref`).
-  6. `import_service.py` auto-applies `sku_mapping` without checking `status == 'confirmed'` (conflicts with **C18**).
-  7. `config.py` and `.gitignore` do not yet include `REPLENISH_DB_PATH` / `*.db` ignore rules.
+- **Tests & Lint:** `pytest` 44/44 passed (0 warnings), `ruff check src tests scripts` 0 issues after Milestone **I1**.
+- **Codebase Conflicts Remaining for Milestones I2–I6 (Resolved items from I1 removed):**
+  1. Legacy SKU-less `food` object (`domain/dto.py`, `domain/schemas.py`, `data/pos_sales_adapter.py`, `configs/pos_food_rules.yaml`, `services/import_service.py`) is intentionally **preserved intact** for Phase 2 reference; IMS Phase 1 uses `configs/product_classification.yaml` + `ProductService` (homemade foods are tracked `HM-xxxx` SKUs in SQLite `products`).
+  2. `domain/inventory.py` still reflects Step 2 float DataFrame helpers and needs Phase 1 SQLite/integer-base extensions (`stock_status` `sellable` vs. `damaged`, `opening_balance` first-entry check, `gift_out`, `damaged_writeoff`, `manual_adjustment`, paired breakage, and void/reversal) in Milestones **I2–I3**.
+  3. *(Resolved in I1)* `pos_import.blank_received_policy` is now confirmed `"gift"`, scoped `-1` rule & prepaid service `"送"` rule are implemented in `pos_sales_adapter.py`, `sku_mapping` carries `alias_unit` & `status` (only `confirmed` applied), and `.gitignore` / `config.py` support `REPLENISH_DB_PATH` & `data/backups/`.
 
 ### 7.2 Known Environmental & Setup Gaps **[VERIFIED]**
 1. **Git:** Initialized on `main`. Checkpoint commit **`a04901e` (`"Step 2b: POS adapter fixes"`)** committed locally on 2026-12-11 (not pushed yet; `2b92283` is on `origin/main`). Zero files under `data/raw/` or `data/processed/` are tracked or committed.
@@ -411,15 +426,11 @@ Validated with **Pandera** (DataFrame schemas) and **SQLite DDL** (`docs/ims_pha
 4. **Colab Python/wheel compatibility (Deferred to Phase 2):** All 26 exact pins in `pyproject.toml` remain untouched.
 5. **`chinesecalendar` year coverage:** `chinesecalendar==1.12.1` supports **2004–2027**.
 
-### 7.3 Open Questions Before Part B (Milestone I1) **[ASSUMPTION / OPEN QUESTION]**
-*(All forecasting/training-only questions have been moved to Section 5.0 Deferred Backlog **D01–D06**; duplicate SKU merges & component SKUs are in **U01–U02**.)*
+### 7.3 Open Questions for Store Owner (Review Before Live Stocktake) **[UNRESOLVED]**
+*(All Part A architecture questions **A01–A04, A06** and all I1 catalog decisions — 38 discontinued gift packs, 12 `_spec` merges, 6 count-as-1 items, `姚淑先本草银耳`, `金汤酱料`, `蜗品洗发水`, `多功能清洁剂` ¥68 — are **confirmed** in **C21–C34**; forecasting/training questions remain in Deferred Backlog **D01–D07**.)*
 
-Small confirmations needed before starting **Milestone I1** (see also `docs/ims_phase1_spec.md` Section 8.2):
-1. **Default `store_id` (`A01`):** Use `"MAIN_STORE"`?
-2. **SKU format for new/migrated products (`A02`):** Owner-supplied custom SKUs, or allow auto-generated / name-based SKUs when seeding draft products from 2023–2025 POS catalog?
-3. **In-store breakage (`A03`):** Post paired adjustment (`sellable -qty` + `damaged +qty`) when marking shelf stock damaged, and deduct from `damaged` on `damaged_writeoff`?
-4. **Negative-stock guard (`A04`):** Warn and allow save only with explicit confirmation checkbox + non-empty `note`?
-5. **Streamlit landing page (`A06`):** Open `app/Home.py` directly on **Sales Entry** (top-priority daily task) with **Dashboard** as page 1, or keep **Dashboard** as `Home.py`?
+Remaining non-blocking item before physical opening stocktake:
+1. **Remaining active unconfirmed `pieces_per_set` SKUs (91 SKUs — `U03`):** the owner confirms only products currently in stock before opening stocktake; unconfirmed SKUs remain listed on the second sheet of the opening-stocktake template and blocked from stock movements by the `pieces_per_set_confirmed = 1` gate.
 
 ### 7.4 Audit of POS Adapter (2026-12-10) & Superseded Status **[VERIFIED]**
 All 6 audit items from 2026-12-10 were fixed and checkpointed in commit **`a04901e`** (`pytest` 33/33, `ruff` 0 issues):
@@ -437,12 +448,28 @@ All 6 audit items from 2026-12-10 were fixed and checkpointed in commit **`a0490
 ### Phase 1 (Active Priority) — Inventory Management System (IMS)
 Implement strictly in order **I1 → I5** (build **I6 only if requested after I5**), one milestone at a time, with full unit/integration tests and `HANDOVER.md` updated after each milestone. Full specification & acceptance criteria: [docs/ims_phase1_spec.md](docs/ims_phase1_spec.md).
 
-- **Milestone I1 — Product Master, SQLite Schema & Config Rules:** `storage/sqlite_store.py` (append-only `inventory_ledger` + `REPLENISH_DB_PATH`), `.gitignore` (`*.db`), `configs/product_classification.yaml` (`佐不凡/condiment`, `蜗品`, `Tupperware`, homemade foods tracked, services non-tracked), `config.py` (`blank_received_policy="gift"` non-provisional, `db_path`), updated enums/schemas/templates, `services/product_service.py` (CRUD, template import, unconfirmed `pieces_per_set` suggestions, `sku_mapping` pending queue, non-destructive legacy `food` draft seed helper).
-- **Milestone I2 — Opening Stocktake & Stock Queries:** Extend `domain/inventory.py` (`stock_status`-aware ledger sum, count-vs-weight UoM enforcement, `"X 套 + Y 件"` display formatter), `services/inventory_service.py` (opening stocktake import w/ sets + loose pieces + optional `expiry_date`, current stock query, movement history query).
-- **Milestone I3 — Transaction Services:** `services/sales_service.py` (atomic multi-line manual `sale`, `gift` → `gift_out` with 0 revenue, resalable vs. `damaged` `return`, linked 2-entry `exchange`, whole set vs. single pieces, negative-stock warning requiring note), plus manual `receipt`, `damaged_writeoff`, `manual_adjustment`, and reversing entries in `inventory_service.py`.
-- **Milestone I4 — Stocktake Sessions & Purchase Orders:** `services/stocktake_service.py` (count sets + loose pieces + optional `expiry_date` → variance `stocktake_adjustment`) and `services/po_service.py` (PO creation + partial/full receipts updating `received_qty`/`status` and posting `receipt` ledger entries with `ref_id=po_id`).
-- **Milestone I5 — Thin Streamlit IMS UI & Dashboard:** `services/dashboard_service.py` and 7 thin Streamlit pages (`Sales Entry` primary, `Dashboard` showing stock by brand/category as `X 套 + Y 件`, low stock vs. manual `stock_thresholds`, out of stock & recent movements, `Products`, `Stock & Movements`, `Stocktake`, `Other Transactions`, `Purchase Orders`). Verified end-to-end with zero forecast artifacts present.
-- **Milestone I6 *(Optional — only on request after I5)* — Post-Cutoff POS Export Import:** Idempotent import (`import_batches` file hash + cutoff date), scoped `-1` shortage rule (order `1007137` → `0` with traceable note + raw `-1` preserved; `'退货'` rows stay returns), set-fraction conversion `round(qty × pieces_per_set)` routing non-integer cases (`0.5 × 3 = 1.5`) and unmatched names to `import_review_queue`.
+- **Milestone I1 — Product Master, SQLite Schema & Config Rules:** **[COMPLETED & VERIFIED]** `storage/sqlite_store.py` (integer base units, mandatory `BEFORE UPDATE`/`BEFORE DELETE` append-only triggers on `inventory_ledger`, `REPLENISH_DB_PATH`, `sqlite3` backup API to `data/backups/` keeping last 30), `.gitignore` (`*.db`, `data/backups/`), `configs/product_classification.yaml` (brands, SKU prefixes, Chinese labels, 16 confirmed merges, 3 `佐不凡` box/bottle sets, homemade foods tracked, services non-tracked), `domain/units.py` (integer milli-units + `Asia/Shanghai` local time + `"X 套 + Y 件"` / `"X 盒 + Y 瓶"`), `config.py` (`blank_received_policy="gift"` non-provisional, `db_path`, `backups_dir`), updated enums/schemas/templates, `services/product_service.py` (stable prefixed SKUs, lock & explicit re-base after ledger entry, `sku_mapping` w/ `alias_unit` & `status`, POS draft catalog seeding + `"needs unit decision"` list).
+- **Milestone I2 — Opening Stocktake & Stock Queries:** Extend `domain/inventory.py` (`stock_status`-aware integer-base ledger sum), `services/inventory_service.py` (single opening stocktake per store, `opening_balance` must be SKU's first entry, requires `pieces_per_set_confirmed=1`, sets + loose pieces, optional `expiry_date`, current stock query, movement history).
+- **Milestone I3 — Transaction Services:** `services/sales_service.py` (atomic multi-line manual `sale`, `gift` → `gift_out` with `0` revenue, resalable vs. `damaged` `return`, linked 2-entry `exchange` w/ refund & replacement amounts, **void order** atomic reversing ledger + `sales.voided_at`/`void_reason`, authoritative `line_total`, negative-stock warning requiring confirmation + note), plus Mark Damaged paired entries, `damaged_writeoff`, manual `receipt`/`manual_adjustment`, and standalone non-sales reversals in `inventory_service.py`.
+- **Milestone I4 — Stocktake Sessions & Purchase Orders:** `services/stocktake_service.py` (variance AS OF `count_timestamp`, partial stocktake adjusts only counted lines, optional `expiry_date`) and `services/po_service.py` (sets/pieces entry stored as integer base units, partial & full receipts updating `received_qty`/`status` and posting `receipt` ledger w/ `ref_id=po_id`).
+- **Milestone I5 — Thin Streamlit IMS UI & Dashboard:** `services/dashboard_service.py`, `app/Home.py` = **Sales Entry**, `1_Dashboard.py` first sidebar page (Chinese labels, daily auto-backup + on-demand backup), `Products`, `Stock & Movements`, `Stocktake`, `Other Transactions`, `Purchase Orders`. Verified end-to-end with zero forecast artifacts present.
+- **Milestone I6 *(Optional — only on request after I5)* — Post-Cutoff POS Export Import:** Idempotent import (`import_batches` file hash + cutoff date), scoped `-1` shortage rule (order `1007137` → `0` w/ audit note + raw `-1` preserved; `'退货'` rows stay returns), `alias_unit` piece/set conversion, `round(qty × pieces_per_set)` tolerance check routing non-integer cases (`0.5 × 3 = 1.5`) and unmatched names to `import_review_queue`.
+
+#### Phase 1 Acceptance Criteria Checklist (Tracked Across I1–I6)
+- [ ] Stock = exact sum of `inventory_ledger` after every transaction type *(I2–I4)*.
+- [x] *(I1 unit layer verified; I2–I3 transaction integration pending)* Selling 1 piece of 3-piece set 3× leaves exact `0 套 + 0 件`; 4-piece set w/ 1 sold shows `"0 套 + 3 件"`; 1 bottle from 1 box of `小鲜侣` shows `"0 盒 + 3 瓶"`.
+- [x] *(I1 unit layer verified; I2–I3 transaction integration pending)* Weight arithmetic `1.4 - 0.3 - 1.1` 斤 (integer milli-units) leaves exact `0` and formats as `"0 斤"`.
+- [x] *(I1 unit layer verified; I2 integration pending)* Decimals rejected for count/set SKUs and accepted for weight/volume units.
+- [ ] Manual sale writes `sales` + `inventory_ledger` atomically; **void order** atomically reverses ledger + marks `sales.voided_at`/`void_reason` *(I3)*.
+- [x] *(I1 verified; I2 opening stocktake integration pending)* `pieces_per_set_confirmed=1` required before first movement (`assert_ready_for_stock_movement`); `pieces_per_set`/`unit_of_measure`/`sku` locked after first ledger entry (changeable only via explicit `rebase_product_units`).
+- [ ] Gift reduces stock with `0` revenue; exchange creates 2 linked entries; damaged return never increases sellable stock; Mark Damaged moves `sellable` → `damaged` *(I3)*.
+- [ ] Stocktake variance computed AS OF `count_timestamp`; partial stocktake never zeroes uncounted SKUs; one opening stocktake per store *(I2, I4)*.
+- [x] *(I1 schema & `Asia/Shanghai` `+08:00` local date verified; I2–I4 inbound UI/history pending)* `expiry_date` stored & shown on inbound movements (nullable); timestamps in `Asia/Shanghai` (`+08:00`) local time.
+- [x] Mandatory SQLite `BEFORE UPDATE`/`BEFORE DELETE` triggers on `inventory_ledger` fail both *(I1 verified in `test_ims_i1.py`)*.
+- [x] `sqlite3` backup API creates readable copy under `data/backups/` (once/day auto + on-demand, keeps last 30) *(I1 verified in `test_ims_i1.py`)*.
+- [x] *(I1 verified; I3/I6 transaction integration pending)* `sku_mapping` `alias_unit='piece'` converts to 1 piece and `'set'` converts to `pieces_per_set` pieces; pending aliases never auto-applied.
+- [ ] Re-importing same file changes nothing *(I6)*.
+- [x] *(I1 verified; re-verify through I5)* IMS runs and all tests pass with no forecast artifacts present and zero imports of `forecasting`/`evaluation` or `streamlit`/`plotly`.
 
 ---
 
@@ -506,15 +533,15 @@ Implement strictly in order **I1 → I5** (build **I6 only if requested after I5
 | :--- | :--- | :--- |
 | `.\.venv\Scripts\python.exe --version` | **Passed** (`Python 3.12.16`) | Created via `python -m uv venv .venv --python 3.12` |
 | `.\.venv\Scripts\replenish.exe --version` | **Passed** (`tupperware-replenish 0.1.0`) | Version sourced from `replenish.__version__` |
-| `.\.venv\Scripts\pytest.exe -v` | **Passed** (`33 passed in 4.80s`, 0 warnings) | All 6 test files covering Step 1 + Part A + Step 2 + POS fixes 1–4 |
+| `.\.venv\Scripts\pytest.exe -v` | **Passed** (`47 passed in 5.71s`, 0 warnings) | All 7 test files covering Step 1 + Part A + Step 2 + POS fixes + **Milestone I1 (incl. fixes 1–4 & confirmations)** |
 | `.\.venv\Scripts\ruff.exe check src tests scripts` | **Passed** (`All checks passed!`) | Zero lint errors across `src/`, `tests/`, and `scripts/` |
-| Installed vs. pinned versions (all 26 pins) | **Passed** | Includes Part A pins: `cloudpickle==3.1.3`, `fsspec==2026.9.0`, `numba==0.68.1`, `llvmlite==0.50.0`, `statsmodels==0.15.0` |
-| `.\.venv\Scripts\python.exe scripts\build_pos_quality_report.py` | **Passed** | 526 products, 2,822 daily sales rows (`sold_paid=1888, sold_unpriced=848, sold_gift=27, ret_paid=38, ret_unpriced=21, ret_gift=0`), 718 recorded-discount rows, 37 unrecorded suspected promos, 945 blank-received lines reported by `支付类型`, 674 `food` rows (16 gifts, 15 unpriced), `has_errors=False`, HTML written to `data/processed/real_sales_2023_2025/quality_report.html` |
-| `import_m5` on `data/samples/m5_sample` | **Passed** | 1,999 panel rows, 6 detected stockout days, 14 inferred price-drop promos |
-| `import_real_files` on `data/samples/templates` | **Passed** | All 10 store-owner Excel templates validated with `has_errors=False` |
-| Zero `plotly` / `streamlit` imports in `src/replenish/` | **Passed** | Verified via `Select-String` (docstring mentions only) |
+| Installed vs. pinned versions (all 26 pins) | **Passed** | Zero dependency additions or pin upgrades |
+| `seed_draft_catalog_from_pos()` on `data/raw/real_sales/` | **Passed** | 3,617 POS rows / 571 unique item names → **538 SKUs** (499 active, 39 discontinued = 38 gift packs/combos + `姚淑先本草银耳`; 530 tracked, 8 untracked services), 573 confirmed aliases, 31 confirmed multi-alias merges, 0 pending merge candidates, 0 `needs_unit_decision`, 91 active unconfirmed name-suggested sets, 1 scoped `-1` shortage note (order `1007137`); review workbook written to git-ignored `data/processed/ims_i1_draft_catalog.xlsx` |
+| `import_m5` on `data/samples/m5_sample` | **Passed** | Covered by `test_adapters_and_import.py` |
+| `import_real_files` on `data/samples/templates` | **Passed** | All 10 regenerated store-owner Excel templates validated with `has_errors=False` |
+| Strict import boundaries (AST check in `test_ims_i1.py`) | **Passed** | Zero `streamlit`/`plotly` imports in `src/replenish/`; zero `forecasting`/`evaluation` imports in IMS modules |
 
 ### Not Verified / Pending
-- **Phase 1 IMS Milestones I1–I5** (and optional I6) — Part A design spec complete ([docs/ims_phase1_spec.md](docs/ims_phase1_spec.md)); awaiting user approval before implementing Milestone I1.
+- **Phase 1 IMS Milestones I2–I5** (and optional **I6**) — Milestone **I1** is complete and awaiting user review before proceeding to **I2**.
 - **Phase 2 (Deferred):** Old Steps 3–7 (forecasting, Colab backtesting, automated statistical replenishment, mobile barcode app).
-- Pushing local checkpoint commit `a04901e` + Part A doc updates to `origin/main`.
+- Pushing local commits (`a04901e`, `f4ec6c6`, and I1 once committed) to `origin/main` (waiting for user instruction to push).

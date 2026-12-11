@@ -28,6 +28,9 @@ class PathsConfig(BaseModel):
     processed_dir: Path = Field(default=Path("data/processed"))
     forecasts_dir: Path = Field(default=Path("data/forecasts"))
     samples_dir: Path = Field(default=Path("data/samples"))
+    db_path: Path = Field(default=Path("data/ims.db"))
+    backups_dir: Path = Field(default=Path("data/backups"))
+    product_classification_path: Path = Field(default=Path("configs/product_classification.yaml"))
 
     def resolve_against(self, base_dir: Path) -> PathsConfig:
         """Return a copy where any relative paths are anchored to ``base_dir``."""
@@ -65,15 +68,25 @@ class DataQualityConfig(BaseModel):
     discontinued_warning_no_sales_days: int = Field(default=90, ge=1)
 
 
+class ImsConfig(BaseModel):
+    """Inventory Management System (Phase 1) settings."""
+
+    default_store_id: str = "MAIN_STORE"
+    default_store_display_name: str = "主门店"
+    timezone: str = "Asia/Shanghai"
+    backup_keep_last: int = Field(default=30, ge=1)
+
+
 class PosImportConfig(BaseModel):
     """Configuration for real POS sales export parsing.
 
-    ``blank_received_policy`` defaults to ``"unpriced"`` **PROVISIONALLY** until
-    the store owner confirms whether blank-``实收`` lines (including ``储值`` /
-    ``预存`` pickups) represent real sales or free gifts.
+    ``blank_received_policy`` defaults to ``"gift"`` as confirmed by the store
+    owner (blank / ``"-"`` in ``实收`` = free gift with 0 revenue, and outbound
+    gifts reduce stock). Set to ``"unpriced"`` only for historical sensitivity
+    analysis.
     """
 
-    blank_received_policy: Literal["unpriced", "gift"] = "unpriced"
+    blank_received_policy: Literal["unpriced", "gift"] = "gift"
 
 
 class ReplenishmentConfig(BaseModel):
@@ -130,6 +143,7 @@ class AppConfig(BaseModel):
     """Top-level typed configuration."""
 
     paths: PathsConfig = Field(default_factory=PathsConfig)
+    ims: ImsConfig = Field(default_factory=ImsConfig)
     forecasting: ForecastingConfig = Field(default_factory=ForecastingConfig)
     data_quality: DataQualityConfig = Field(default_factory=DataQualityConfig)
     pos_import: PosImportConfig = Field(default_factory=PosImportConfig)
@@ -143,6 +157,9 @@ _ENV_PATH_MAP: dict[str, str] = {
     "REPLENISH_PROCESSED_DIR": "processed_dir",
     "REPLENISH_FORECASTS_DIR": "forecasts_dir",
     "REPLENISH_SAMPLES_DIR": "samples_dir",
+    "REPLENISH_DB_PATH": "db_path",
+    "REPLENISH_BACKUPS_DIR": "backups_dir",
+    "REPLENISH_PRODUCT_CLASSIFICATION_PATH": "product_classification_path",
 }
 
 
@@ -187,6 +204,8 @@ def load_config(
         paths_dict["processed_dir"] = data_root / "processed"
         paths_dict["forecasts_dir"] = data_root / "forecasts"
         paths_dict["samples_dir"] = data_root / "samples"
+        paths_dict["db_path"] = data_root / "ims.db"
+        paths_dict["backups_dir"] = data_root / "backups"
 
     for env_var, field_name in _ENV_PATH_MAP.items():
         env_val = os.environ.get(env_var)

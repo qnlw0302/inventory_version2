@@ -1,0 +1,825 @@
+# Config-driven brand, category, unit-of-measure, and confirmed product identity rules.
+# All brand/category rules live here (never hardcoded in Python).
+
+brands:
+  Tupperware:
+    sku_prefix: "TW"
+    display_name: "特百惠"
+  "佐不凡":
+    sku_prefix: "ZBF"
+    display_name: "佐不凡"
+  "蜗品":
+    sku_prefix: "WP"
+    display_name: "蜗品"
+  Homemade:
+    sku_prefix: "HM"
+    display_name: "自制食品"
+  Service:
+    sku_prefix: "SV"
+    display_name: "服务"
+
+categories:
+  condiment: "调味品"
+  nutrition: "营养品"
+  home_textile: "家纺"
+  homemade_food: "自制食品"
+  service: "服务"
+  cleaning: "清洁洗护"
+  cookware: "锅具厨具"
+  bottles: "水杯保温杯"
+  containers: "保鲜储藏"
+  water_purifier: "净水滤芯"
+  personal_care: "个护美妆"
+  uncategorized: "未分类"
+
+# Units where decimal quantities are permitted (stored internally as integer milli-units, e.g. 1 斤 = 1000)
+weight_volume_units:
+  - "斤"
+  - "kg"
+  - "g"
+  - "ml"
+  - "L"
+  - "升"
+
+# Piece-unit display label when a product has pieces_per_set > 1 (e.g. 盒 -> 瓶 => "0 盒 + 3 瓶")
+set_piece_unit_labels:
+  "套": "件"
+  "盒": "瓶"
+
+# Confirmed canonical products with confirmed POS aliases (source_system = 'pos', status = 'confirmed')
+# Covers Section 3.2 (16 confirmed merges), Section 3.3 (3 佐不凡 box-vs-bottle condiments), and 蜗品浴巾.
+confirmed_products:
+  # --- Section 3.3: Confirmed Box vs Single Bottle (1 box = 4 bottles, ¥99/box, ¥25/bottle) ---
+  - name: "小鲜侣"
+    brand: "佐不凡"
+    category: "condiment"
+    spec: "4瓶/盒"
+    unit_of_measure: "盒"
+    pieces_per_set: 4
+    pieces_per_set_confirmed: true
+    default_price: 99.0
+    default_piece_price: 25.0
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "小鲜侣"
+        alias_unit: "set"
+      - raw_code: "小鲜侣单瓶"
+        alias_unit: "piece"
+
+  - name: "酱油心生"
+    brand: "佐不凡"
+    category: "condiment"
+    spec: "4瓶/盒"
+    unit_of_measure: "盒"
+    pieces_per_set: 4
+    pieces_per_set_confirmed: true
+    default_price: 99.0
+    default_piece_price: 25.0
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "酱油心生"
+        alias_unit: "set"
+      - raw_code: "酱油心生单瓶"
+        alias_unit: "piece"
+
+  - name: "菌菇调味汁"
+    brand: "佐不凡"
+    category: "condiment"
+    spec: "4瓶/盒"
+    unit_of_measure: "盒"
+    pieces_per_set: 4
+    pieces_per_set_confirmed: true
+    default_price: 99.0
+    default_piece_price: 25.0
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "菌菇调味汁"
+        alias_unit: "set"
+      - raw_code: "菌菇调味汁（赠）"
+        alias_unit: "piece"
+
+  # --- Section 2.4 Confirmed Brand/Category: 金汤酱料 -> ZBF-0004 ---
+  - name: "金汤酱料"
+    brand: "佐不凡"
+    category: "condiment"
+    spec: null
+    unit_of_measure: "瓶"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "金汤酱料"
+        alias_unit: "base"
+
+  # --- Section 3.2: 16 Confirmed Merges ---
+  - name: "洗洁精"
+    brand: "Tupperware"
+    category: "cleaning"
+    spec: "480ml"
+    unit_of_measure: "瓶"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    default_price: 60.0
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "洗洁精"
+        alias_unit: "base"
+      - raw_code: "洗洁精618"
+        alias_unit: "base"
+      - raw_code: "洗洁精_480ml"
+        alias_unit: "base"
+
+  - name: "油污净"
+    brand: "Tupperware"
+    category: "cleaning"
+    spec: null
+    unit_of_measure: "瓶"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    default_price: 42.0
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "油污净"
+        alias_unit: "base"
+      - raw_code: "油污净618"
+        alias_unit: "base"
+
+  - name: "衣喷净"
+    brand: "Tupperware"
+    category: "cleaning"
+    spec: null
+    unit_of_measure: "瓶"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    default_price: 75.0
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "衣喷净"
+        alias_unit: "base"
+      - raw_code: "衣喷净618"
+        alias_unit: "base"
+      - raw_code: "衣喷净_少一瓶"
+        alias_unit: "base"
+        note: "stocktake shortage recorded as gift"
+
+  - name: "果蔬净"
+    brand: "Tupperware"
+    category: "cleaning"
+    spec: null
+    unit_of_measure: "瓶"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    default_price: 49.0
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "果蔬净"
+        alias_unit: "base"
+      - raw_code: "果蔬净618"
+        alias_unit: "base"
+
+  - name: "薰衣草洗衣液"
+    brand: "Tupperware"
+    category: "cleaning"
+    spec: null
+    unit_of_measure: "瓶"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    default_price: 80.0
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "薰衣草洗衣液"
+        alias_unit: "base"
+      - raw_code: "薰衣草味洗衣液"
+        alias_unit: "base"
+
+  - name: "玫瑰洗衣液"
+    brand: "Tupperware"
+    category: "cleaning"
+    spec: "480ml"
+    unit_of_measure: "瓶"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    default_price: 80.0
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "玫瑰洗衣液"
+        alias_unit: "base"
+      - raw_code: "玫瑰洗衣液_480ml"
+        alias_unit: "base"
+      - raw_code: "玫瑰花味洗衣液"
+        alias_unit: "base"
+
+  - name: "多功能清洁剂"
+    brand: "Tupperware"
+    category: "cleaning"
+    spec: "480ml"
+    unit_of_measure: "瓶"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    default_price: 68.0
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "多功能清洁剂"
+        alias_unit: "base"
+      - raw_code: "多功能清洁剂_480ml"
+        alias_unit: "base"
+      - raw_code: "多功能清洁剂（送0）"
+        alias_unit: "base"
+
+  - name: "山茶酵素餐具净"
+    brand: "Tupperware"
+    category: "cleaning"
+    spec: null
+    unit_of_measure: "瓶"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "山茶酵素餐具净"
+        alias_unit: "base"
+      - raw_code: "山茶酵素洗洁精"
+        alias_unit: "base"
+
+  - name: "维C泡腾片"
+    brand: "Tupperware"
+    category: "nutrition"
+    spec: "10片"
+    unit_of_measure: "管"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "维C泡腾片"
+        alias_unit: "base"
+      - raw_code: "维C泡腾片_10片"
+        alias_unit: "base"
+
+  - name: "胶原蛋白肽燕窝风味饮品"
+    brand: "Tupperware"
+    category: "nutrition"
+    spec: "50ml"
+    unit_of_measure: "盒"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "胶原蛋白肽燕窝风味饮品"
+        alias_unit: "base"
+      - raw_code: "胶原蛋白肽燕窝风味饮品_50ml"
+        alias_unit: "base"
+
+  - name: "茶乐随心杯"
+    brand: "Tupperware"
+    category: "bottles"
+    spec: "500ml"
+    unit_of_measure: "个"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "茶乐随心杯"
+        alias_unit: "base"
+      - raw_code: "茶乐随心杯_500ml"
+        alias_unit: "base"
+
+  - name: "迷你保温杯"
+    brand: "Tupperware"
+    category: "bottles"
+    spec: "250ml"
+    unit_of_measure: "个"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "迷你保温杯"
+        alias_unit: "base"
+      - raw_code: "迷你保温杯_250ml"
+        alias_unit: "base"
+
+  - name: "复合植物蛋白粉"
+    brand: "Tupperware"
+    category: "nutrition"
+    spec: null
+    unit_of_measure: "罐"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "复合植物蛋白粉"
+        alias_unit: "base"
+      - raw_code: "复合植物蛋白粉赠品"
+        alias_unit: "base"
+
+  - name: "磷脂酰丝氨酸粉"
+    brand: "Tupperware"
+    category: "nutrition"
+    spec: null
+    unit_of_measure: "盒"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "磷脂酰丝氨酸粉"
+        alias_unit: "base"
+      - raw_code: "磷脂酰丝氨酸粉（赠品）"
+        alias_unit: "base"
+
+  - name: "蛹虫草朝鲜蓟黄精饮"
+    brand: "Tupperware"
+    category: "nutrition"
+    spec: null
+    unit_of_measure: "盒"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "蛹虫草朝鲜蓟黄精饮"
+        alias_unit: "base"
+      - raw_code: "蛹虫草朝鲜蓟黄精饮赠品"
+        alias_unit: "base"
+
+  - name: "玫瑰醋"
+    brand: "Homemade"
+    category: "homemade_food"
+    spec: "2升纤巧壶"
+    unit_of_measure: "壶"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    historical_fractional_as_one: true
+    note: "Confirmed count-based pieces_per_set=1; historical POS fractional qty interpreted as 1 unit"
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "玫瑰醋"
+        alias_unit: "base"
+      - raw_code: "玫瑰醋_2升纤巧壶"
+        alias_unit: "base"
+
+  # --- Section 2.3 Confirmed Count-as-1 (5 remaining items alongside 玫瑰醋) ---
+  - name: "苹果醋_2升纤巧壶"
+    brand: "Homemade"
+    category: "homemade_food"
+    spec: "2升纤巧壶"
+    unit_of_measure: "壶"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    historical_fractional_as_one: true
+    note: "Confirmed count-based pieces_per_set=1; historical POS fractional qty interpreted as 1 unit"
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "苹果醋_2升纤巧壶"
+        alias_unit: "base"
+
+  - name: "百香果蜜"
+    brand: "Homemade"
+    category: "homemade_food"
+    spec: null
+    unit_of_measure: "瓶"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    historical_fractional_as_one: true
+    note: "Confirmed count-based pieces_per_set=1; historical POS fractional qty interpreted as 1 unit"
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "百香果蜜"
+        alias_unit: "base"
+
+  - name: "冷冻饺子盒"
+    brand: "Tupperware"
+    category: "containers"
+    spec: null
+    unit_of_measure: "个"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    historical_fractional_as_one: true
+    note: "Confirmed count-based pieces_per_set=1; historical POS fractional qty interpreted as 1 unit"
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "冷冻饺子盒"
+        alias_unit: "base"
+
+  - name: "凯蒂猫与小查姆随心杯套装"
+    brand: "Tupperware"
+    category: "bottles"
+    spec: null
+    unit_of_measure: "个"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    historical_fractional_as_one: true
+    note: "Confirmed count-based pieces_per_set=1; historical POS fractional qty interpreted as 1 unit"
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "凯蒂猫与小查姆随心杯套装"
+        alias_unit: "base"
+
+  - name: "思丽康微波午餐3件套奶黄色，冰沙紫"
+    brand: "Tupperware"
+    category: "containers"
+    spec: null
+    unit_of_measure: "套"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    historical_fractional_as_one: true
+    note: "Confirmed count-based pieces_per_set=1; historical POS fractional qty interpreted as 1 unit"
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "思丽康微波午餐3件套奶黄色，冰沙紫"
+        alias_unit: "base"
+
+  # --- Confirmed Brand: 蜗品 ---
+  - name: "蜗品浴巾"
+    brand: "蜗品"
+    category: "home_textile"
+    spec: null
+    unit_of_measure: "条"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "蜗品浴巾"
+        alias_unit: "base"
+
+  - name: "蜗品洗发水"
+    brand: "蜗品"
+    category: "personal_care"
+    spec: null
+    unit_of_measure: "瓶"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "蜗品洗发水"
+        alias_unit: "base"
+
+  # --- Section 2.2: All 12 Confirmed "_spec" Merges ---
+  - name: "不锈钢清洁剂"
+    brand: "Tupperware"
+    category: "cleaning"
+    spec: "200ml"
+    unit_of_measure: "瓶"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "不锈钢清洁剂"
+        alias_unit: "base"
+      - raw_code: "不锈钢清洁剂_200ml"
+        alias_unit: "base"
+
+  - name: "叶黄素酯饮品"
+    brand: "Tupperware"
+    category: "nutrition"
+    spec: "30ml"
+    unit_of_measure: "盒"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "叶黄素酯饮品"
+        alias_unit: "base"
+      - raw_code: "叶黄素酯饮品_30ml"
+        alias_unit: "base"
+
+  - name: "居家乐收纳易"
+    brand: "Tupperware"
+    category: "containers"
+    spec: "15升"
+    unit_of_measure: "个"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "居家乐收纳易"
+        alias_unit: "base"
+      - raw_code: "居家乐收纳易_15升"
+        alias_unit: "base"
+
+  - name: "新冷冻超大保鲜盒2件套"
+    brand: "Tupperware"
+    category: "containers"
+    spec: "5.7升"
+    unit_of_measure: "套"
+    pieces_per_set: 2
+    pieces_per_set_confirmed: false
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "新冷冻超大保鲜盒2件套"
+        alias_unit: "base"
+      - raw_code: "新冷冻超大保鲜盒2件套_5.7升"
+        alias_unit: "base"
+
+  - name: "时尚热力瓶"
+    brand: "Tupperware"
+    category: "bottles"
+    spec: "410ml"
+    unit_of_measure: "个"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "时尚热力瓶"
+        alias_unit: "base"
+      - raw_code: "时尚热力瓶_410ml"
+        alias_unit: "base"
+
+  - name: "糖果保温杯-绿"
+    brand: "Tupperware"
+    category: "bottles"
+    spec: "350ml"
+    unit_of_measure: "个"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "糖果保温杯-绿"
+        alias_unit: "base"
+      - raw_code: "糖果保温杯-绿_350ml"
+        alias_unit: "base"
+
+  - name: "缤纷冷冻中型保鲜套装4件套"
+    brand: "Tupperware"
+    category: "containers"
+    spec: "700ml"
+    unit_of_measure: "套"
+    pieces_per_set: 4
+    pieces_per_set_confirmed: false
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "缤纷冷冻中型保鲜套装4件套"
+        alias_unit: "base"
+      - raw_code: "缤纷冷冻中型保鲜套装4件套_700ml"
+        alias_unit: "base"
+
+  - name: "艾珀斯易开盖保温杯-冰岛蓝"
+    brand: "Tupperware"
+    category: "bottles"
+    spec: "460ml"
+    unit_of_measure: "个"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "艾珀斯易开盖保温杯-冰岛蓝"
+        alias_unit: "base"
+      - raw_code: "艾珀斯易开盖保温杯-冰岛蓝_460ml"
+        alias_unit: "base"
+
+  - name: "芝麻花生糖"
+    brand: "Homemade"
+    category: "homemade_food"
+    spec: null
+    unit_of_measure: "斤"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "芝麻花生糖"
+        alias_unit: "base"
+      - raw_code: "芝麻花生糖_斤"
+        alias_unit: "base"
+
+  - name: "莹彩随心杯 粉色"
+    brand: "Tupperware"
+    category: "bottles"
+    spec: "450ml"
+    unit_of_measure: "个"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "莹彩随心杯 粉色"
+        alias_unit: "base"
+      - raw_code: "莹彩随心杯 粉色_450ml"
+        alias_unit: "base"
+
+  - name: "莹彩随心杯 红"
+    brand: "Tupperware"
+    category: "bottles"
+    spec: "450ml"
+    unit_of_measure: "个"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "莹彩随心杯 红"
+        alias_unit: "base"
+      - raw_code: "莹彩随心杯 红_450ml"
+        alias_unit: "base"
+
+  - name: "莹彩随心杯-绿"
+    brand: "Tupperware"
+    category: "bottles"
+    spec: "450ml"
+    unit_of_measure: "个"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "莹彩随心杯-绿"
+        alias_unit: "base"
+      - raw_code: "莹彩随心杯-绿_450ml"
+        alias_unit: "base"
+
+  # --- Section 2.1 & 2.4: Confirmed Discontinued Historical / Excluded Items ---
+  - name: "私人定制巨惠套装43件套"
+    brand: "Tupperware"
+    category: "containers"
+    spec: "43件套"
+    unit_of_measure: "套"
+    pieces_per_set: 43
+    pieces_per_set_confirmed: true
+    status: "discontinued"
+    note: "Discontinued historical gift pack / combo (confirmed 43 pieces)"
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "私人定制巨惠套装43件套"
+        alias_unit: "base"
+
+  - name: "MM椭圆储藏超值6件套+椭圆4号2件套"
+    brand: "Tupperware"
+    category: "containers"
+    spec: "6件套+2件套"
+    unit_of_measure: "套"
+    pieces_per_set: 8
+    pieces_per_set_confirmed: true
+    status: "discontinued"
+    note: "Two separate sets sold together: MM椭圆储藏超值6件套 (6 pieces) + 椭圆4号2件套 (2 pieces); discontinued historical record"
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "MM椭圆储藏超值6件套+椭圆4号2件套"
+        alias_unit: "base"
+
+  - name: "姚淑先本草银耳"
+    brand: "Tupperware"
+    category: "uncategorized"
+    spec: null
+    unit_of_measure: "个"
+    pieces_per_set: 1
+    pieces_per_set_confirmed: true
+    status: "discontinued"
+    note: "excluded by owner"
+    is_inventory_tracked: true
+    aliases:
+      - raw_code: "姚淑先本草银耳"
+        alias_unit: "base"
+
+# Section 2.1: Gift-pack / combo keywords -> automatically seeded as status = 'discontinued'
+discontinued_pack_keywords:
+  - "礼包"
+  - "礼盒"
+  - "组合"
+  - "伴手礼"
+  - "体验装"
+  - "宠粉"
+  - "超值"
+  - "巨惠"
+  - "+"
+
+# Fallback classification rules for items not in confirmed_products (evaluated top-to-bottom)
+service_keywords:
+  - "加工费"
+  - "预存"
+  - "补差"
+  - "差价"
+  - "盲盒"
+
+# Homemade foods sold by weight (斤) — confirmed by owner (土冰糖 0.3, 小米酥 1.4, 红枣核桃糕 2.8, etc.)
+homemade_weight_food_names:
+  - "红枣核桃糕"
+  - "怪味花生"
+  - "太妃糖"
+  - "牛轧糖"
+  - "土冰糖"
+  - "麦芽糖"
+  - "小米酥"
+  - "雪花酥"
+  - "芝麻花生糖"
+  - "芝麻花生糖_斤"
+
+# Homemade foods tracked by count (bottle / jar / box) — items with fractional POS history
+# such as 玫瑰醋 / 苹果醋_2升纤巧壶 remain count-based pieces_per_set=1 so seeding flags
+# them as "needs unit decision" for the owner instead of guessing.
+homemade_count_food_names:
+  - "秋梨膏"
+  - "姜枣茶"
+  - "贵妃醋"
+  - "乳酸菌老陈醋"
+  - "老陈醋"
+  - "树莓醋"
+  - "苹果醋_2升纤巧壶"
+  - "橄榄醋"
+  - "桑葚醋"
+  - "年糖礼盒"
+  - "百香果蜜"
+  - "柠檬蜜"
+  - "黄酒"
+  - "黄酒曲"
+  - "青梅酒2_长方4号"
+  - "牛肉酱"
+  - "酱黄瓜"
+  - "泡菜"
+  - "爽口娃娃菜"
+
+homemade_food_keywords:
+  - "核桃糕"
+  - "花生糖"
+  - "太妃糖"
+  - "牛轧糖"
+  - "土冰糖"
+  - "麦芽糖"
+  - "小米酥"
+  - "雪花酥"
+  - "秋梨膏"
+  - "姜枣茶"
+  - "咸鸭蛋"
+  - "泡椒凤爪"
+  - "娃娃菜"
+  - "牛肉酱"
+  - "酱黄瓜"
+  - "黄酒"
+  - "青梅酒"
+  - "泡菜"
+
+# Tupperware hardware exclusions so containers/bottles are never misclassified as homemade food
+tupperware_exclude_keywords:
+  - "保鲜盒"
+  - "储藏"
+  - "密封罐"
+  - "密封圆罐"
+  - "保温杯"
+  - "保温瓶"
+  - "随心杯"
+  - "冷饮杯"
+  - "冷饮壶"
+  - "咖啡杯"
+  - "茶饮机"
+  - "调味盒"
+  - "调味壶"
+  - "果菜盒"
+  - "果菜篮"
+  - "水果刀"
+  - "瓜果刨"
+  - "隔蛋器"
+  - "茗茶罐"
+  - "滤格"
+  - "米仓"
+  - "餐具净"
+  - "果蔬净"
+  - "洗洁精"
+  - "洗衣液"
+  - "洗手液"
+  - "面膜"
+
+brand_keyword_rules:
+  - brand: "蜗品"
+    category: "personal_care"
+    unit_of_measure: "瓶"
+    keywords: ["蜗品洗发水"]
+  - brand: "蜗品"
+    category: "home_textile"
+    unit_of_measure: "条"
+    keywords: ["浴巾", "蜗品"]
+  - brand: "佐不凡"
+    category: "condiment"
+    unit_of_measure: "瓶"
+    keywords: ["佐不凡"]
+  - brand: "Tupperware"
+    category: "nutrition"
+    unit_of_measure: "盒"
+    keywords:
+      - "营养"
+      - "蛋白粉"
+      - "益生菌"
+      - "蛹虫草"
+      - "燕窝"
+      - "叶黄素"
+      - "双参"
+      - "胶原蛋白肽"
+      - "孢子粉"
+      - "代餐粉"
+      - "泡腾片"
+      - "磷脂酰丝氨酸"
+      - "红参"
+  - brand: "Tupperware"
+    category: "cleaning"
+    unit_of_measure: "瓶"
+    keywords: ["洗洁精", "洗衣液", "洗手液", "油污净", "衣喷净", "果蔬净", "餐具净", "清洁剂", "洗衣凝珠"]
+  - brand: "Tupperware"
+    category: "water_purifier"
+    unit_of_measure: "个"
+    keywords: ["净水器", "滤芯", "水龙头", "增强棒", "茶饮机"]
+  - brand: "Tupperware"
+    category: "personal_care"
+    unit_of_measure: "盒"
+    keywords: ["面膜"]
+  - brand: "Tupperware"
+    category: "cookware"
+    unit_of_measure: "个"
+    keywords: ["锅", "蒸霸", "锅铲", "汤勺", "漏勺", "刀具", "砧板", "剪刀", "电磁炉", "搅拌棒", "切剁器", "刨丝器", "瓜果刨"]
+  - brand: "Tupperware"
+    category: "bottles"
+    unit_of_measure: "个"
+    keywords: ["杯", "瓶", "壶", "水箱"]
+  - brand: "Tupperware"
+    category: "containers"
+    unit_of_measure: "个"
+    keywords: ["盒", "碗", "罐", "桶", "篮", "米仓", "套"]

@@ -1,4 +1,4 @@
-"""Domain enumerations shared across data, forecasting, and replenishment layers."""
+"""Domain enumerations shared across IMS, data, forecasting, and replenishment layers."""
 
 from __future__ import annotations
 
@@ -15,6 +15,48 @@ class MovementReason(StrEnum):
     STOCKTAKE_ADJUSTMENT = "stocktake_adjustment"
     DISASSEMBLY = "disassembly"
     ASSEMBLY = "assembly"
+    GIFT_OUT = "gift_out"
+    DAMAGED_WRITEOFF = "damaged_writeoff"
+    MANUAL_ADJUSTMENT = "manual_adjustment"
+
+
+class StockStatus(StrEnum):
+    """Sellable vs. damaged stock buckets."""
+
+    SELLABLE = "sellable"
+    DAMAGED = "damaged"
+
+
+class ProductStatus(StrEnum):
+    """Authoritative product lifecycle status (``is_active`` derives from ``status == 'active'``)."""
+
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+    DISCONTINUED = "discontinued"
+
+
+class MappingStatus(StrEnum):
+    """Review status for ``sku_mapping`` alias entries (never auto-merged unless confirmed)."""
+
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+    REJECTED = "rejected"
+
+
+class AliasUnit(StrEnum):
+    """Unit meaning carried by a ``sku_mapping`` alias."""
+
+    SET = "set"
+    PIECE = "piece"
+    BASE = "base"
+
+
+class RecordSource(StrEnum):
+    """Origin of a ledger or sales record."""
+
+    MANUAL = "manual"
+    IMPORT = "import"
+    SYSTEM = "system"
 
 
 class BundleType(StrEnum):
@@ -26,7 +68,7 @@ class BundleType(StrEnum):
 
 
 class DemandClass(StrEnum):
-    """Syntetos–Boylan / cold-start demand classification."""
+    """Syntetos–Boylan / cold-start demand classification (Phase 2 Deferred)."""
 
     REGULAR = "regular"
     INTERMITTENT = "intermittent"
@@ -34,7 +76,7 @@ class DemandClass(StrEnum):
 
 
 class UrgencyLevel(StrEnum):
-    """Replenishment urgency groups ordered from highest to lowest precedence."""
+    """Replenishment urgency groups ordered from highest to lowest precedence (Phase 2 Deferred)."""
 
     OUT_OF_STOCK = "out_of_stock"
     ORDER_TODAY = "order_today"
@@ -48,13 +90,14 @@ class POStatus(StrEnum):
     """Purchase order lifecycle states."""
 
     OPEN = "open"
+    PARTIALLY_RECEIVED = "partially_received"
     IN_TRANSIT = "in_transit"
     RECEIVED = "received"
     CANCELLED = "cancelled"
 
 
 class PromoType(StrEnum):
-    """Merchant-defined and inferred promotion types."""
+    """Merchant-defined and inferred promotion types (Phase 2 Deferred)."""
 
     PERCENTAGE_DISCOUNT = "percentage_discount"
     FIXED_PRICE = "fixed_price"
@@ -63,7 +106,7 @@ class PromoType(StrEnum):
 
 
 class PromoScopeType(StrEnum):
-    """Normalized scope types in the ``promotion_scopes`` child table."""
+    """Normalized scope types in the ``promotion_scopes`` child table (Phase 2 Deferred)."""
 
     STORE = "store"
     CATEGORY = "category"
@@ -71,7 +114,7 @@ class PromoScopeType(StrEnum):
 
 
 class PromoSource(StrEnum):
-    """Origin of a promotion record."""
+    """Origin of a promotion record (Phase 2 Deferred)."""
 
     MERCHANT = "merchant"
     INFERRED = "inferred"

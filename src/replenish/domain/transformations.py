@@ -9,6 +9,7 @@ import chinese_calendar
 import pandas as pd
 
 from replenish.config import ForecastingConfig
+from replenish.domain.enums import MappingStatus
 from replenish.domain.schemas import CALENDAR_SCHEMA, empty_table
 
 
@@ -18,9 +19,13 @@ def apply_sku_mapping(
     *,
     sku_col: str = "sku",
     source_system: str | None = None,
+    only_confirmed: bool = True,
 ) -> tuple[pd.DataFrame, dict[str, str]]:
     """Replace raw SKU codes in ``df[sku_col]`` with unified SKUs from ``sku_mapping``.
 
+    If ``sku_mapping`` includes a ``status`` column and ``only_confirmed=True``
+    (default), only ``status == 'confirmed'`` rows are applied — pending or
+    rejected merge candidates are never auto-applied.
     If ``source_system`` is specified, rows matching that ``source_system`` take
     precedence over generic (null ``source_system``) mappings.
     Returns ``(mapped_df, applied_mapping_dict)``.
@@ -29,19 +34,27 @@ def apply_sku_mapping(
     if out.empty or sku_mapping.empty or sku_col not in out.columns:
         return out, {}
 
+    effective_map = sku_mapping
+    if only_confirmed and "status" in effective_map.columns:
+        effective_map = effective_map.loc[
+            effective_map["status"].astype(str) == MappingStatus.CONFIRMED.value
+        ]
+        if effective_map.empty:
+            return out, {}
+
     mapping_dict: dict[str, str] = {}
-    generic = sku_mapping.loc[sku_mapping["source_system"].isna()]
+    generic = effective_map.loc[effective_map["source_system"].isna()]
     for row in generic.itertuples(index=False):
         mapping_dict[str(row.raw_code)] = str(row.sku)
 
     if source_system is not None:
-        specific = sku_mapping.loc[sku_mapping["source_system"] == source_system]
+        specific = effective_map.loc[effective_map["source_system"] == source_system]
         for row in specific.itertuples(index=False):
             mapping_dict[str(row.raw_code)] = str(row.sku)
     else:
         # Include any non-null source_system rows if no specific source_system filter was given
         # and no generic entry already exists.
-        other = sku_mapping.loc[sku_mapping["source_system"].notna()]
+        other = effective_map.loc[effective_map["source_system"].notna()]
         for row in other.itertuples(index=False):
             mapping_dict.setdefault(str(row.raw_code), str(row.sku))
 

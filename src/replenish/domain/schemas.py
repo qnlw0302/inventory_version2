@@ -12,7 +12,9 @@ import pandera.pandas as pa
 
 from replenish.domain.dto import UnifiedDataset
 from replenish.domain.enums import (
+    AliasUnit,
     BundleType,
+    MappingStatus,
     MovementReason,
     POStatus,
     PromoScopeType,
@@ -67,6 +69,18 @@ SKU_MAPPING_SCHEMA = pa.DataFrameSchema(
         "raw_code": pa.Column(pa.String, nullable=False, coerce=True),
         "sku": pa.Column(pa.String, nullable=False, coerce=True),
         "source_system": pa.Column(pa.String, nullable=True, coerce=True),
+        "alias_unit": pa.Column(
+            pa.String,
+            pa.Check.isin([e.value for e in AliasUnit]),
+            nullable=False,
+            coerce=True,
+        ),
+        "status": pa.Column(
+            pa.String,
+            pa.Check.isin([e.value for e in MappingStatus]),
+            nullable=False,
+            coerce=True,
+        ),
     },
     strict=True,
     coerce=True,
@@ -297,6 +311,8 @@ _EMPTY_DTYPES: dict[str, dict[str, str]] = {
         "raw_code": "str",
         "sku": "str",
         "source_system": "str",
+        "alias_unit": "str",
+        "status": "str",
     },
     "bundle_components": {
         "bundle_sku": "str",

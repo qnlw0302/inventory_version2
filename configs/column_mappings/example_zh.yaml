@@ -2,9 +2,17 @@
 products:
   货号: sku
   品名: name
+  品牌: brand
   品类: category
+  规格: spec
+  计量单位: unit_of_measure
+  每套件数: pieces_per_set
+  件数已确认: pieces_per_set_confirmed
+  商品状态: status
+  是否管库存: is_inventory_tracked
   进货价: cost
   零售价: price
+  单件参考价: default_piece_price
   交期天数: lead_time_days
   箱规: pack_size
   起订量: moq
@@ -23,6 +31,8 @@ sku_mapping:
   原始编码: raw_code
   标准货号: sku
   来源系统: source_system
+  别名单位: alias_unit
+  状态: status
 
 bundle_components:
   套装货号: bundle_sku

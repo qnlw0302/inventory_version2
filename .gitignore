@@ -24,6 +24,12 @@ dist/
 data/raw/
 data/processed/
 data/forecasts/
+data/backups/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
 
 # Notebooks & OS files
 .ipynb_checkpoints/

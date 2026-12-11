@@ -16,7 +16,7 @@ import pandera.errors
 import yaml
 
 from replenish.domain.dto import UnifiedDataset
-from replenish.domain.enums import BundleType, PromoSource
+from replenish.domain.enums import AliasUnit, BundleType, MappingStatus, PromoSource
 from replenish.domain.schemas import (
     TABLE_SCHEMAS,
     SyntheticDataLeakageError,
@@ -56,6 +56,8 @@ _TABLE_DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "sku_mapping": {
         "source_system": None,
+        "alias_unit": AliasUnit.BASE.value,
+        "status": MappingStatus.PENDING.value,
     },
     "bundle_components": {
         "is_primary_source": False,

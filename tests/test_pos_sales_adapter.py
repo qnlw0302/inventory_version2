@@ -151,21 +151,32 @@ def test_fix1_blank_received_policy_unpriced_vs_gift_and_payment_report(
     xlsx_path = tmp_path / "销售订单列表_2025.xlsx"
     _write_pos_workbook(xlsx_path, rows)
 
-    # 1. Default PROVISIONAL policy: "unpriced"
-    res_unpriced = import_pos_sales(data_dir=tmp_path, config=app_config)
+    # 1. Confirmed default policy: "gift" (blank / "-" in 实收 = free gift)
+    res_gift = import_pos_sales(data_dir=tmp_path, config=app_config)
+    box_g = res_gift.dataset.sales.loc[res_gift.dataset.sales["sku"] == "珍宝多用保鲜盒2升"].iloc[0]
+    assert bool(box_g["is_gift"]) is True
+    assert bool(box_g["is_unpriced"]) is False
+    assert "珍宝多用保鲜盒2升" not in set(res_gift.demand_panel["sku"])
+
+    # Explicit gift line is also excluded from training
+    gift_cleaner = res_gift.dataset.sales.loc[
+        res_gift.dataset.sales["sku"] == "多功能清洁剂（送0）"
+    ].iloc[0]
+    assert bool(gift_cleaner["is_gift"]) is True
+    assert bool(gift_cleaner["is_unpriced"]) is False
+    assert "多功能清洁剂（送0）" not in set(res_gift.demand_panel["sku"])
+
+    # 2. Configurable alternate policy: "unpriced" (sensitivity analysis)
+    res_unpriced = import_pos_sales(
+        data_dir=tmp_path, config=app_config, blank_received_policy="unpriced"
+    )
     s = res_unpriced.dataset.sales
     box = s.loc[s["sku"] == "珍宝多用保鲜盒2升"].iloc[0]
     assert bool(box["is_unpriced"]) is True
     assert bool(box["is_gift"]) is False
-    # Kept in training demand_panel!
+    # Kept in training demand_panel under "unpriced"!
     panel_box = res_unpriced.demand_panel.loc[res_unpriced.demand_panel["sku"] == "珍宝多用保鲜盒2升"]
     assert panel_box["quantity"].sum() == pytest.approx(3.0)
-
-    # Explicit gift line IS excluded from training
-    gift_cleaner = s.loc[s["sku"] == "多功能清洁剂（送0）"].iloc[0]
-    assert bool(gift_cleaner["is_gift"]) is True
-    assert bool(gift_cleaner["is_unpriced"]) is False
-    assert "多功能清洁剂（送0）" not in set(res_unpriced.demand_panel["sku"])
 
     # Quality report contains flag-only payment-type breakdown of blank/zero-received lines
     qr = res_unpriced.quality_report
@@ -174,15 +185,6 @@ def test_fix1_blank_received_policy_unpriced_vs_gift_and_payment_report(
     assert by_pay["储值"]["unpriced_lines"] == 1
     assert by_pay["个人微信"]["explicit_gift_lines"] == 2
     assert len(qr.issues_by_code("blank_received_by_payment_type")) == 1
-
-    # 2. Configurable alternate policy: "gift"
-    res_gift = import_pos_sales(
-        data_dir=tmp_path, config=app_config, blank_received_policy="gift"
-    )
-    box_g = res_gift.dataset.sales.loc[res_gift.dataset.sales["sku"] == "珍宝多用保鲜盒2升"].iloc[0]
-    assert bool(box_g["is_gift"]) is True
-    assert bool(box_g["is_unpriced"]) is False
-    assert "珍宝多用保鲜盒2升" not in set(res_gift.demand_panel["sku"])
 
 
 def test_fix2_paid_line_is_never_a_gift(tmp_path: Path, app_config: AppConfig) -> None:
@@ -300,7 +302,7 @@ def test_fix4_free_text_remark_never_persisted_and_round_trip(
             "2025-01-29 11:00:00",
             "5002",
             "门店订单",
-            "-",
+            "退货",
             "茶韵随心杯-奶茶棕",
             "-",
             -1.0,
@@ -368,3 +370,113 @@ def test_pos_sales_adapter_malformed_file_raises_clear_error(tmp_path: Path) -> 
     pd.DataFrame([{"foo": 1, "bar": 2}]).to_excel(bad_path, index=False)
     with pytest.raises(FileImportError, match="missing required column"):
         PosSalesDataSource(file_paths=[bad_path]).load()
+
+
+def test_scoped_minus_one_rule_and_prepaid_service_song_rule(
+    tmp_path: Path, app_config: AppConfig
+) -> None:
+    """Scoped -1 rule zeros ONLY 数量==-1 & 订单状态!='退货'; real returns stay returns; 预存...送 stays service."""
+    rows = [
+        # Scoped -1 shortage (like order 1007137): 数量=-1, 订单状态='-' -> zeroed with note
+        [
+            "2025-01-20 10:00:00",
+            "1007137",
+            "门店订单",
+            "-",
+            "晶彩MAX水杯",
+            "-",
+            -1.0,
+            "60.00",
+            129.0,
+            -129.0,
+            "-",
+            "-",
+            "个人微信",
+            "-",
+            "-",
+        ],
+        # Real return with 数量=-1 AND 订单状态='退货' -> stays real return
+        [
+            "2025-01-21 10:00:00",
+            "1007138",
+            "门店订单",
+            "退货",
+            "茶乐随心杯",
+            "-",
+            -1.0,
+            "30.00",
+            69.0,
+            -69.0,
+            "-",
+            "-",
+            "个人微信",
+            "-",
+            "-",
+        ],
+        # Other negative quantity (-2) without '退货' is NOT globally zeroed
+        [
+            "2025-01-22 10:00:00",
+            "1007139",
+            "门店订单",
+            "-",
+            "洗洁精",
+            "-",
+            -2.0,
+            "30.00",
+            60.0,
+            -120.0,
+            "-",
+            "-",
+            "个人微信",
+            "-",
+            "-",
+        ],
+        # Prepaid service with "送" in name -> stays non-tracked service, NOT a gift
+        [
+            "2025-01-23 10:00:00",
+            "1007140",
+            "门店订单",
+            "-",
+            "预存99送迷你密封圆罐",
+            "-",
+            1.0,
+            "0.00",
+            99.0,
+            99.0,
+            "-",
+            "-",
+            "个人微信",
+            "-",
+            "-",
+        ],
+    ]
+    _write_pos_workbook(tmp_path / "销售订单列表_2025.xlsx", rows)
+
+    res = import_pos_sales(data_dir=tmp_path, config=app_config)
+    sales = res.dataset.sales
+
+    # Order 1007137 was zeroed (not emitted as return/sale) and logged traceably
+    assert "晶彩MAX水杯" not in set(sales["sku"])
+    assert "pos_scoped_shortage_notes" in res.dataset.extra_features
+    notes = res.dataset.extra_features["pos_scoped_shortage_notes"]
+    assert len(notes) == 1
+    assert notes.iloc[0]["order_id"] == "1007137"
+    assert float(notes.iloc[0]["raw_qty"]) == pytest.approx(-1.0)
+    assert float(notes.iloc[0]["applied_qty"]) == pytest.approx(0.0)
+    assert notes.iloc[0]["note"] == "scoped_minus_one_shortage_zeroed"
+
+    # Real return (订单状态 == '退货') stays return
+    ret_row = sales.loc[sales["sku"] == "茶乐随心杯"].iloc[0]
+    assert bool(ret_row["is_return"]) is True
+    assert float(ret_row["quantity"]) == pytest.approx(1.0)
+
+    # -2 without '退货' is NOT caught by scoped -1 rule
+    neg2_row = sales.loc[sales["sku"] == "洗洁精"].iloc[0]
+    assert bool(neg2_row["is_return"]) is True
+    assert float(neg2_row["quantity"]) == pytest.approx(2.0)
+
+    # Prepaid service with "送" stays service, not gift
+    assert res.dataset.food is not None
+    svc = res.dataset.food.loc[res.dataset.food["item_name"] == "预存99送迷你密封圆罐"].iloc[0]
+    assert svc["item_category"] == "service"
+    assert bool(svc["is_gift"]) is False
