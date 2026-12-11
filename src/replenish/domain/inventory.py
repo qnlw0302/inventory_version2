@@ -7,16 +7,73 @@ on it without circular imports.
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from replenish.domain.enums import BundleType, MovementReason, POStatus
+from replenish.domain.enums import BundleType, MovementReason, POStatus, StockStatus
 from replenish.domain.schemas import INVENTORY_LEDGER_SCHEMA, empty_table
 
 _OPEN_PO_STATUSES = {POStatus.OPEN.value, POStatus.IN_TRANSIT.value}
+_VALID_STOCK_STATUSES = {e.value for e in StockStatus}
+
+
+def compute_ledger_balances_by_status(
+    ledger_rows: Iterable[Mapping[str, Any]],
+) -> dict[tuple[str, str, str], int]:
+    """Sum exact INTEGER ``quantity_change`` per ``(store_id, sku, stock_status)``.
+
+    Pure domain helper shared by Phase 1 IMS services (zero DB/UI coupling).
+    """
+    totals: dict[tuple[str, str, str], int] = {}
+    for row in ledger_rows:
+        store_id = str(row["store_id"])
+        sku = str(row["sku"])
+        status = str(row.get("stock_status") or StockStatus.SELLABLE.value)
+        if status not in _VALID_STOCK_STATUSES:
+            raise ValueError(f"Invalid stock_status={status!r}")
+        delta = row["quantity_change"]
+        if isinstance(delta, bool) or not isinstance(delta, int):
+            raise TypeError(f"quantity_change must be an int base unit, got {delta!r}")
+        key = (store_id, sku, status)
+        totals[key] = totals.get(key, 0) + delta
+    return totals
+
+
+def validate_expiry_date(value: dt.date | dt.datetime | pd.Timestamp | str | None) -> str | None:
+    """Validate and normalize an optional inbound ``expiry_date`` to ``YYYY-MM-DD``."""
+    if value is None:
+        return None
+    if isinstance(value, float) and np.isnan(value):
+        return None
+    if isinstance(value, pd.Timestamp):
+        if pd.isna(value):
+            return None
+        return value.date().isoformat()
+    if isinstance(value, dt.datetime):
+        return value.date().isoformat()
+    if isinstance(value, dt.date):
+        return value.isoformat()
+    text = str(value).strip()
+    if not text or text in ("-", "--", "NaT", "nan", "None"):
+        return None
+    try:
+        # Support YYYY-MM-DD or YYYY/MM/DD
+        normalized = text.replace("/", "-")
+        if len(normalized) >= 10:
+            parsed = dt.date.fromisoformat(normalized[:10])
+            if len(normalized) == 10 or normalized[10] in (" ", "T"):
+                return parsed.isoformat()
+        parsed = dt.date.fromisoformat(normalized)
+        return parsed.isoformat()
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid expiry_date {value!r}; expected YYYY-MM-DD (e.g. '2027-06-30')."
+        ) from exc
 
 
 def compute_on_hand_stock(

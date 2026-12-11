@@ -351,10 +351,11 @@ CREATE TABLE IF NOT EXISTS import_review_queue (
 4. **In-Store Breakage (Confirmed Q3):**
    - "Mark damaged" posts **paired ledger entries** sharing one `ref_id`: `sellable: -qty_base` + `damaged: +qty_base` (`reason='manual_adjustment'`).
    - `damaged_writeoff` deducts strictly from `stock_status = 'damaged'`.
-5. **Stocktake Correctness (Amendment D):**
+5. **Stocktake Correctness (Amendment D + Go-Live Rule):**
    - Variance = `counted_base_qty - ledger_sum(as_of = stocktakes.count_timestamp)` (NEVER posting time!).
    - A partial stocktake adjusts **only** the counted lines; uncounted SKUs are never zeroed.
    - Only **one** opening stocktake per store (enforced by partial unique index); a SKU's `opening_balance` must be its **first** ledger entry (rejected if any prior ledger entry exists).
+   - **Post-opening cycle stocktake rule (C35):** Cycle stocktakes (I4) **MUST accept active, tracked, confirmed SKUs that have no prior ledger entries** (`system_base_qty = 0`), so any SKU confirmed after the opening stocktake receives its starting stock cleanly via a cycle stocktake.
 
 ---
 

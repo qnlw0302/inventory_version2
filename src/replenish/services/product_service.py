@@ -94,6 +94,24 @@ class InactiveProductError(ProductError):
     """Raised when a stock movement is attempted on a discontinued or inactive product."""
 
 
+class CatalogFrozenError(ProductError):
+    """Raised when attempting to re-seed a populated or live-transaction database (I2 Fix 4)."""
+
+
+class BulkSetConfirmationError(ProductError):
+    """Aggregated error listing all invalid/locked rows during bulk set-size confirmation (I2 Fix 3)."""
+
+    def __init__(self, message: str, *, row_errors: list[str]) -> None:
+        super().__init__(message)
+        self.row_errors = row_errors
+
+
+class BulkSetConfirmationResult(BaseModel):
+    confirmed_skus: list[str]
+    discontinued_skus: list[str]
+    skipped_blank_rows: int
+
+
 def _validate_unit_and_set_size(unit_of_measure: str, pieces_per_set: int) -> None:
     """Enforce product-level UoM / pieces_per_set invariants (I1 Fix 4)."""
     clean_uom = unit_of_measure.strip()
@@ -1532,6 +1550,193 @@ class ProductService:
                 created.append(dto)
         return created
 
+    # --- Bulk Set-Size Confirmation from Excel (I2 Fix 3) ---
+
+    def bulk_confirm_sets_from_excel(
+        self,
+        file_path: Path | str,
+        *,
+        sheet_name: str | int | None = None,
+    ) -> BulkSetConfirmationResult:
+        """Import owner confirmations from ``blocked_unconfirmed_sets`` Excel sheet in ONE transaction.
+
+        Accepts both Chinese headers (``商品编号``, ``确认每套件数``, ``停售``, ``备注``) and
+        English headers (``sku``, ``confirmed_pieces_per_set``, ``discontinue``, ``note``).
+        Validates ALL rows first (including transaction locks and weight/volume invariants)
+        and reports all errors together without mutating the database on any failure.
+        """
+        path = Path(file_path)
+        if not path.exists():
+            raise FileImportError(f"Bulk set confirmation file not found: {path}")
+
+        suffix = path.suffix.lower()
+        if suffix == ".csv":
+            raw_df = pd.read_csv(path, dtype=str)
+        elif suffix in (".xlsx", ".xls"):
+            with pd.ExcelFile(path) as xl:
+                chosen = (
+                    sheet_name
+                    if sheet_name is not None
+                    else (
+                        "blocked_unconfirmed_sets"
+                        if "blocked_unconfirmed_sets" in xl.sheet_names
+                        else xl.sheet_names[0]
+                    )
+                )
+            raw_df = pd.read_excel(path, sheet_name=chosen)
+        else:
+            raise FileImportError(f"Unsupported bulk confirmation file format: {suffix}")
+
+        header_aliases = {
+            "商品编号": "sku",
+            "sku": "sku",
+            "确认每套件数": "confirmed_pieces_per_set",
+            "confirmed_pieces_per_set": "confirmed_pieces_per_set",
+            "停售": "discontinue",
+            "discontinue": "discontinue",
+            "备注": "note",
+            "note": "note",
+        }
+        raw_df.columns = [str(c).strip() for c in raw_df.columns]
+        raw_df = raw_df.rename(
+            columns={c: header_aliases[c] for c in raw_df.columns if c in header_aliases}
+        )
+        if "sku" not in raw_df.columns:
+            raise FileImportError(
+                f"Bulk confirmation file '{path.name}' is missing required column '商品编号' / 'sku'."
+            )
+
+        truthy = {"yes", "y", "true", "1", "是", "停售"}
+        falsy = {"no", "n", "false", "0", "否"}
+
+        def _blank(v: Any) -> bool:
+            if v is None:
+                return True
+            if isinstance(v, float) and pd.isna(v):
+                return True
+            return isinstance(v, str) and not v.strip()
+
+        row_errors: list[str] = []
+        actions: list[dict[str, Any]] = []
+        skipped_blank = 0
+        seen_skus: set[str] = set()
+        ts = now_local_iso(self.tz_name)
+
+        with self.store.transaction() as conn:
+            for row_num, (_, row) in enumerate(raw_df.iterrows(), start=2):
+                raw_sku = row.get("sku")
+                if _blank(raw_sku):
+                    continue
+                sku = str(raw_sku).strip()
+                raw_pps = row.get("confirmed_pieces_per_set")
+                raw_disc = row.get("discontinue")
+                raw_note = row.get("note")
+
+                has_pps = not _blank(raw_pps)
+                has_disc = not _blank(raw_disc)
+                if not has_pps and not has_disc:
+                    skipped_blank += 1
+                    continue
+
+                if sku in seen_skus:
+                    row_errors.append(f"Row {row_num} ({sku}): duplicate SKU in confirmation file.")
+                    continue
+                seen_skus.add(sku)
+
+                try:
+                    prod = self._get_product_conn(conn, sku)
+                except ProductNotFoundError:
+                    row_errors.append(f"Row {row_num} ({sku}): SKU does not exist in database.")
+                    continue
+
+                discontinue_flag = False
+                if has_disc:
+                    txt = str(raw_disc).strip().lower()
+                    if txt in truthy:
+                        discontinue_flag = True
+                    elif txt in falsy:
+                        discontinue_flag = False
+                    else:
+                        row_errors.append(
+                            f"Row {row_num} ({sku}): invalid '停售' value {raw_disc!r} (use 是/yes or leave blank)."
+                        )
+                        continue
+
+                new_pps: int | None = None
+                if has_pps:
+                    try:
+                        dec = Decimal(str(raw_pps).strip())
+                        if not dec.is_finite() or dec != dec.to_integral_value() or int(dec) < 1:
+                            raise ValueError("must be integer >= 1")
+                        new_pps = int(dec)
+                    except Exception:
+                        row_errors.append(
+                            f"Row {row_num} ({sku}): '确认每套件数' must be a positive integer, got {raw_pps!r}."
+                        )
+                        continue
+
+                    try:
+                        _validate_unit_and_set_size(prod.unit_of_measure, new_pps)
+                    except ProductError as exc:
+                        row_errors.append(f"Row {row_num} ({sku}): {exc}")
+                        continue
+
+                    # Respect existing transaction lock (I1 Fix 3)
+                    if new_pps != prod.pieces_per_set and self.has_transactions(sku, conn=conn):
+                        row_errors.append(
+                            f"Row {row_num} ({sku}): cannot change pieces_per_set from "
+                            f"{prod.pieces_per_set} to {new_pps} after transactions exist; "
+                            "use rebase_product_units() instead."
+                        )
+                        continue
+
+                if not discontinue_flag and new_pps is None:
+                    skipped_blank += 1
+                    continue
+
+                clean_note = None if _blank(raw_note) else str(raw_note).strip()
+                actions.append(
+                    {
+                        "sku": sku,
+                        "new_pps": new_pps,
+                        "discontinue": discontinue_flag,
+                        "note": clean_note,
+                        "existing_note": prod.note,
+                    }
+                )
+
+            if row_errors:
+                raise BulkSetConfirmationError(
+                    "Bulk set confirmation failed:\n- " + "\n- ".join(row_errors),
+                    row_errors=row_errors,
+                )
+
+            confirmed_skus: list[str] = []
+            discontinued_skus: list[str] = []
+            for act in actions:
+                updates: dict[str, Any] = {"updated_at": ts}
+                if act["new_pps"] is not None:
+                    updates["pieces_per_set"] = act["new_pps"]
+                    updates["pieces_per_set_confirmed"] = 1
+                    confirmed_skus.append(act["sku"])
+                if act["discontinue"]:
+                    updates["status"] = ProductStatus.DISCONTINUED.value
+                    updates["is_active"] = 0
+                    discontinued_skus.append(act["sku"])
+                if act["note"] is not None:
+                    updates["note"] = act["note"]
+                set_clause = ", ".join(f"{k} = ?" for k in updates)
+                conn.execute(
+                    f"UPDATE products SET {set_clause} WHERE sku = ?",
+                    [*updates.values(), act["sku"]],
+                )
+
+        return BulkSetConfirmationResult(
+            confirmed_skus=confirmed_skus,
+            discontinued_skus=discontinued_skus,
+            skipped_blank_rows=skipped_blank,
+        )
+
     # --- POS Draft Catalog Seeding (Section 3.1 - 3.5) ---
 
     def seed_draft_catalog_from_pos(
@@ -1540,6 +1745,7 @@ class ProductService:
         pos_dir: Path | str | None = None,
         file_paths: Iterable[Path | str] | None = None,
         include_all_confirmed: bool = True,
+        force: bool = False,
         output_excel_path: Path | str | None = None,
     ) -> SeedCatalogReport:
         """Seed SQLite ``products`` and ``sku_mapping`` from raw 2023–2025 POS exports.
@@ -1674,6 +1880,33 @@ class ProductService:
         discontinued_pack_skus: list[dict[str, str]] = []
 
         with self.store.transaction() as conn:
+            # I2 Fix 4 (Catalog Freeze): ALWAYS refuse when ANY operational transaction exists,
+            # and refuse when products already exist unless force=True on an empty-transaction draft DB.
+            for tx_table in (
+                "inventory_ledger",
+                "sales",
+                "stocktakes",
+                "stocktake_lines",
+                "purchase_orders",
+            ):
+                if conn.execute(f"SELECT 1 FROM {tx_table} LIMIT 1").fetchone() is not None:
+                    raise CatalogFrozenError(
+                        f"[CATALOG_FROZEN] 数据库已存在业务记录（{tx_table}），禁止重新初始化商品目录（重新初始化会改变商品编号）。"
+                    )
+
+            existing_prod = conn.execute("SELECT COUNT(*) AS cnt FROM products").fetchone()
+            if existing_prod is not None and int(existing_prod["cnt"]) > 0:
+                if not force:
+                    raise CatalogFrozenError(
+                        f"[CATALOG_ALREADY_SEEDED] 数据库中已有 {int(existing_prod['cnt'])} 个商品；正式库仅允许初始化一次。"
+                        "如确定要清空并重生成空草稿库，请显式传入 force=True。"
+                    )
+                # Explicit force=True on an empty-transaction draft DB: wipe catalog tables cleanly
+                conn.execute("DELETE FROM sku_mapping")
+                conn.execute("DELETE FROM product_barcodes")
+                conn.execute("DELETE FROM stock_thresholds")
+                conn.execute("DELETE FROM products")
+
             # Pass 1: Seed all confirmed products & confirmed aliases from YAML
             for rule in self.classification.confirmed_products:
                 alias_names = [a.raw_code for a in rule.aliases]
