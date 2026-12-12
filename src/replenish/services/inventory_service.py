@@ -20,11 +20,12 @@ Design invariants:
 from __future__ import annotations
 
 import datetime as dt
+import sqlite3
 import uuid
 from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import openpyxl
 import pandas as pd
@@ -39,12 +40,20 @@ from replenish.domain.units import (
     DEFAULT_TIMEZONE,
     format_stock_display,
     is_weight_volume_unit,
+    local_date_iso,
     now_local,
     now_local_iso,
     sets_and_pieces_to_base_int,
     to_base_int,
 )
-from replenish.services.product_service import ProductDTO, ProductNotFoundError, ProductService
+from replenish.services.product_service import (
+    InactiveProductError,
+    ProductDTO,
+    ProductNotFoundError,
+    ProductService,
+    UnconfirmedSetSizeError,
+    UntrackedProductError,
+)
 from replenish.storage.sqlite_store import SQLiteStore
 
 _OPENING_SHEET_NAME = "opening_stocktake"
@@ -106,11 +115,64 @@ _OPENING_HEADER_ALIASES: dict[str, str] = {
 
 
 class InventoryError(ValueError):
-    """Base error for IMS inventory & opening stocktake operations."""
+    """Base error for IMS inventory & transaction operations with error code + Chinese message."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "INVENTORY_ERROR",
+        zh_message: str | None = None,
+    ) -> None:
+        self.code = code
+        self.zh_message = zh_message or message
+        formatted = (
+            message if message.startswith(f"[{code}]") else f"[{code}] {self.zh_message}"
+        )
+        super().__init__(formatted)
+
+
+class NegativeStockError(InventoryError):
+    """Raised when an outbound movement would drive sellable stock negative without confirmation."""
+
+    def __init__(
+        self,
+        zh_message: str,
+        *,
+        shortages: list[dict[str, Any]],
+    ) -> None:
+        self.shortages = shortages
+        super().__init__(
+            zh_message,
+            code="NEGATIVE_STOCK_REQUIRES_CONFIRM",
+            zh_message=zh_message,
+        )
+
+
+class InsufficientDamagedStockError(InventoryError):
+    """Raised when damaged_writeoff or outbound damaged adjustment exceeds damaged stock."""
+
+    def __init__(self, zh_message: str) -> None:
+        super().__init__(
+            zh_message,
+            code="INSUFFICIENT_DAMAGED_STOCK",
+            zh_message=zh_message,
+        )
+
+
+class InvalidTimestampError(InventoryError):
+    """Raised when a transaction timestamp is in the future or before the opening stocktake."""
+
+
+class NonReversibleLedgerError(InventoryError):
+    """Raised when standalone ledger reversal is attempted on a sales, opening, or reversed event."""
 
 
 class OpeningStocktakeExistsError(InventoryError):
     """Raised when attempting a second opening stocktake for the same store."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, code="OPENING_STOCKTAKE_EXISTS", zh_message=message)
 
 
 class OpeningStocktakeValidationError(InventoryError):
@@ -351,16 +413,166 @@ def _normalize_timestamp_iso(
 ) -> str:
     if ts is None:
         return now_local_iso(tz_name)
+    local_tz = now_local(tz_name).tzinfo
     if isinstance(ts, dt.datetime):
         if ts.tzinfo is None:
-            local_tz = now_local(tz_name).tzinfo
             return ts.replace(tzinfo=local_tz, microsecond=0).isoformat()
-        return ts.astimezone(now_local(tz_name).tzinfo).replace(microsecond=0).isoformat()
+        return ts.astimezone(local_tz).replace(microsecond=0).isoformat()
     parsed = dt.datetime.fromisoformat(str(ts).strip())
-    local_tz = now_local(tz_name).tzinfo
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=local_tz, microsecond=0).isoformat()
     return parsed.astimezone(local_tz).replace(microsecond=0).isoformat()
+
+
+def validate_transaction_timestamp(
+    conn: sqlite3.Connection,
+    store_id: str,
+    timestamp: dt.datetime | str | None,
+    *,
+    tz_name: str = DEFAULT_TIMEZONE,
+    now_override: dt.datetime | None = None,
+) -> tuple[str, str]:
+    """Validate and normalize a transaction timestamp in local ``Asia/Shanghai`` time.
+
+    Rules (I3):
+    - Defaults to current local time (``Asia/Shanghai``, ``+08:00``).
+    - Back-dating is permitted, but NEVER in the future (> now + 5s skew) and NEVER
+      earlier than the store's posted opening stocktake ``count_timestamp``.
+    Returns ``(timestamp_iso, local_date_yyyy_mm_dd)``.
+    """
+    local_tz = now_local(tz_name).tzinfo
+    if now_override is not None:
+        now_dt = (
+            now_override.replace(tzinfo=local_tz, microsecond=0)
+            if now_override.tzinfo is None
+            else now_override.astimezone(local_tz).replace(microsecond=0)
+        )
+    else:
+        now_dt = now_local(tz_name)
+
+    if timestamp is None:
+        ts_dt = now_dt
+    else:
+        try:
+            iso = _normalize_timestamp_iso(timestamp, tz_name)
+            ts_dt = dt.datetime.fromisoformat(iso)
+        except ValueError as exc:
+            raise InvalidTimestampError(
+                f"时间格式无效：{timestamp!r}，请使用 ISO 格式（如 2026-05-01 14:30:00）。",
+                code="INVALID_TIMESTAMP",
+            ) from exc
+
+    if ts_dt > now_dt + dt.timedelta(seconds=5):
+        raise InvalidTimestampError(
+            f"单据时间（{ts_dt.strftime('%Y-%m-%d %H:%M:%S')}）不能晚于当前时间。",
+            code="FUTURE_TIMESTAMP",
+        )
+
+    opening_row = conn.execute(
+        """
+        SELECT count_timestamp FROM stocktakes
+        WHERE store_id = ? AND stocktake_type = 'opening' AND status = 'posted'
+        LIMIT 1
+        """,
+        (store_id,),
+    ).fetchone()
+    if opening_row is not None:
+        opening_dt = dt.datetime.fromisoformat(str(opening_row["count_timestamp"]))
+        if opening_dt.tzinfo is None:
+            opening_dt = opening_dt.replace(tzinfo=local_tz)
+        if ts_dt < opening_dt:
+            raise InvalidTimestampError(
+                f"单据时间（{ts_dt.strftime('%Y-%m-%d %H:%M:%S')}）不能早于期初盘点时间"
+                f"（{opening_dt.strftime('%Y-%m-%d %H:%M:%S')}）。",
+                code="BEFORE_OPENING_STOCKTAKE",
+            )
+
+    return ts_dt.isoformat(), local_date_iso(ts_dt, tz_name=tz_name)
+
+
+def parse_positive_stock_qty(
+    prod: ProductDTO,
+    *,
+    quantity: int | float | str | Decimal | None = None,
+    whole_sets: int | float | str | Decimal | None = None,
+    loose_pieces: int | float | str | Decimal | None = None,
+    entry_unit: Literal["set", "piece", "base"] | None = None,
+) -> int:
+    """Parse a strictly positive quantity into exact INTEGER base units for stock operations.
+
+    Supports either:
+    - ``whole_sets`` / ``loose_pieces`` for set SKUs (``pieces_per_set > 1``), OR
+    - ``quantity`` + explicit ``entry_unit`` (``'set'`` or ``'piece'`` for set SKUs;
+      ``'base'`` or omitted for count/weight SKUs).
+    Rejects plain ``quantity`` without ``entry_unit`` on set SKUs (consistent with I2 Fix 1).
+    """
+    uom = prod.unit_of_measure
+    pps = prod.pieces_per_set
+
+    if pps > 1:
+        has_sets = not _is_blank(whole_sets)
+        has_loose = not _is_blank(loose_pieces)
+        has_qty = not _is_blank(quantity)
+        if (has_sets or has_loose) and has_qty:
+            raise InventoryError(
+                f"套装商品 {prod.sku}（{prod.name}）请勿同时填写整套/散件和数量。",
+                code="AMBIGUOUS_QUANTITY",
+            )
+        if has_sets or has_loose:
+            sets_int = (
+                _parse_nonneg_int(whole_sets, field_name="whole_sets", sku=prod.sku, uom=uom)
+                if has_sets
+                else 0
+            )
+            loose_int = (
+                _parse_nonneg_int(loose_pieces, field_name="loose_pieces", sku=prod.sku, uom=uom)
+                if has_loose
+                else 0
+            )
+            base_qty = sets_and_pieces_to_base_int(sets_int, loose_int, uom, pps)
+        elif has_qty:
+            if entry_unit not in ("set", "piece"):
+                raise InventoryError(
+                    f"套装商品 {prod.sku}（{prod.name}，每套{pps}件）必须指定整套/散件单位（set/piece）或填写整套数和散件数。",
+                    code="SET_REQUIRES_SETS_OR_PIECES",
+                )
+            try:
+                base_qty = to_base_int(quantity, uom, pieces_per_set=pps, entry_unit=entry_unit)
+            except ValueError as exc:
+                raise InventoryError(
+                    f"套装商品 {prod.sku}（{prod.name}）数量必须为正整数：{exc}",
+                    code="DECIMAL_NOT_ALLOWED",
+                ) from exc
+        else:
+            raise InventoryError(
+                f"请输入商品 {prod.sku}（{prod.name}）的数量。",
+                code="QUANTITY_REQUIRED",
+            )
+    else:
+        if not _is_blank(whole_sets) or not _is_blank(loose_pieces):
+            raise InventoryError(
+                f"非套装商品 {prod.sku}（{prod.name}）请直接填写数量，不要填写整套数/散件数。",
+                code="COUNT_USES_QUANTITY",
+            )
+        if _is_blank(quantity):
+            raise InventoryError(
+                f"请输入商品 {prod.sku}（{prod.name}）的数量。",
+                code="QUANTITY_REQUIRED",
+            )
+        try:
+            base_qty = to_base_int(quantity, uom, pieces_per_set=1, entry_unit="base")
+        except ValueError as exc:
+            raise InventoryError(
+                f"商品 {prod.sku}（{prod.name}）数量格式错误：{exc}",
+                code="DECIMAL_NOT_ALLOWED",
+            ) from exc
+
+    if base_qty <= 0:
+        raise InventoryError(
+            f"商品 {prod.sku}（{prod.name}）的数量必须大于 0。",
+            code="QUANTITY_MUST_BE_POSITIVE",
+        )
+    return base_qty
 
 
 # ---------------------------------------------------------------------------
@@ -1271,3 +1483,556 @@ class InventoryService:
                 )
             )
         return out
+
+    # --- Internal ledger read/insert helpers for I3 stock operations ---
+
+    def _get_status_balance_conn(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        store_id: str,
+        sku: str,
+        stock_status: str,
+    ) -> int:
+        row = conn.execute(
+            """
+            SELECT COALESCE(SUM(quantity_change), 0) AS qty
+            FROM inventory_ledger
+            WHERE store_id = ? AND sku = ? AND stock_status = ?
+            """,
+            (store_id, sku, stock_status),
+        ).fetchone()
+        return int(row["qty"]) if row is not None else 0
+
+    def _assert_product_for_stock_op(
+        self,
+        conn: sqlite3.Connection,
+        sku: str,
+        *,
+        allow_inactive: bool = False,
+    ) -> ProductDTO:
+        try:
+            return self.product_service.assert_ready_for_stock_movement(
+                sku, allow_inactive=allow_inactive, conn=conn
+            )
+        except ProductNotFoundError as exc:
+            raise InventoryError(
+                f"商品编号 {sku!r} 不存在。", code="SKU_NOT_FOUND"
+            ) from exc
+        except UntrackedProductError as exc:
+            raise InventoryError(
+                f"商品 {sku!r} 为非管库存服务项，不能进行库存变动。", code="UNTRACKED_PRODUCT"
+            ) from exc
+        except InactiveProductError as exc:
+            raise InventoryError(
+                f"商品 {sku!r} 已停售/未启用，如需操作请先在商品管理页重新启用。",
+                code="DISCONTINUED_PRODUCT",
+            ) from exc
+        except UnconfirmedSetSizeError as exc:
+            raise InventoryError(
+                f"套装商品 {sku!r} 尚未确认每套件数，请先在商品管理页确认后再进行库存操作。",
+                code="UNCONFIRMED_SET_SIZE",
+            ) from exc
+
+    def _fetch_movement_conn(self, conn: sqlite3.Connection, event_id: str) -> MovementDTO:
+        r = conn.execute(
+            """
+            SELECT
+                l.*,
+                p.name AS product_name,
+                p.brand AS product_brand,
+                p.category AS product_category,
+                p.unit_of_measure AS product_uom,
+                p.pieces_per_set AS product_pps
+            FROM inventory_ledger l
+            JOIN products p ON p.sku = l.sku
+            WHERE l.event_id = ?
+            """,
+            (event_id,),
+        ).fetchone()
+        assert r is not None
+        uom = str(r["product_uom"])
+        pps = int(r["product_pps"])
+        delta = int(r["quantity_change"])
+        brand_code = str(r["product_brand"])
+        cat_code = str(r["product_category"])
+        return MovementDTO(
+            event_id=str(r["event_id"]),
+            timestamp=str(r["timestamp"]),
+            store_id=str(r["store_id"]),
+            sku=str(r["sku"]),
+            product_name=str(r["product_name"]),
+            brand=brand_code,
+            brand_label=self.product_service.brand_label(brand_code),
+            category=cat_code,
+            category_label=self.product_service.category_label(cat_code),
+            unit_of_measure=uom,
+            pieces_per_set=pps,
+            quantity_change_base=delta,
+            quantity_change_display=_format_signed_delta(delta, uom, pps),
+            reason=str(r["reason"]),
+            stock_status=str(r["stock_status"]),
+            expiry_date=r["expiry_date"],
+            operator=r["operator"],
+            ref_id=r["ref_id"],
+            note=r["note"],
+            source=str(r["source"]),
+            import_batch_id=r["import_batch_id"],
+        )
+
+    # --- Milestone I3: Other Stock Operations ---
+
+    def record_receipt(
+        self,
+        sku: str,
+        *,
+        quantity: int | float | str | Decimal | None = None,
+        whole_sets: int | float | str | Decimal | None = None,
+        loose_pieces: int | float | str | Decimal | None = None,
+        entry_unit: Literal["set", "piece", "base"] | None = None,
+        expiry_date: dt.date | dt.datetime | str | None = None,
+        store_id: str | None = None,
+        timestamp: dt.datetime | str | None = None,
+        operator: str | None = None,
+        ref_id: str | None = None,
+        note: str | None = None,
+        source: str = RecordSource.MANUAL.value,
+        now_override: dt.datetime | None = None,
+    ) -> MovementDTO:
+        """Record a manual inbound receipt into ``sellable`` stock (with optional ``expiry_date``)."""
+        target_store = store_id or self.default_store_id
+        try:
+            exp_str = validate_expiry_date(expiry_date)
+        except ValueError as exc:
+            raise InventoryError(
+                f"保质日期格式无效：{expiry_date!r}，请使用 YYYY-MM-DD 格式。",
+                code="INVALID_EXPIRY_DATE",
+            ) from exc
+
+        with self.store.transaction() as conn:
+            prod = self._assert_product_for_stock_op(conn, sku)
+            qty_base = parse_positive_stock_qty(
+                prod,
+                quantity=quantity,
+                whole_sets=whole_sets,
+                loose_pieces=loose_pieces,
+                entry_unit=entry_unit,
+            )
+            ts_iso, _ = validate_transaction_timestamp(
+                conn, target_store, timestamp, tz_name=self.tz_name, now_override=now_override
+            )
+            event_id = f"RCPT-{uuid.uuid4().hex[:12].upper()}"
+            clean_note = None if note is None or not note.strip() else note.strip()
+            conn.execute(
+                """
+                INSERT INTO inventory_ledger (
+                    event_id, timestamp, store_id, sku, quantity_change,
+                    reason, stock_status, expiry_date, operator, ref_id,
+                    note, source, import_batch_id, is_synthetic
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0)
+                """,
+                (
+                    event_id,
+                    ts_iso,
+                    target_store,
+                    prod.sku,
+                    qty_base,
+                    MovementReason.RECEIPT.value,
+                    StockStatus.SELLABLE.value,
+                    exp_str,
+                    operator,
+                    ref_id,
+                    clean_note,
+                    source,
+                ),
+            )
+            return self._fetch_movement_conn(conn, event_id)
+
+    def mark_damaged(
+        self,
+        sku: str,
+        *,
+        quantity: int | float | str | Decimal | None = None,
+        whole_sets: int | float | str | Decimal | None = None,
+        loose_pieces: int | float | str | Decimal | None = None,
+        entry_unit: Literal["set", "piece", "base"] | None = None,
+        store_id: str | None = None,
+        timestamp: dt.datetime | str | None = None,
+        allow_negative_stock: bool = False,
+        operator: str | None = None,
+        note: str | None = None,
+        source: str = RecordSource.MANUAL.value,
+        now_override: dt.datetime | None = None,
+    ) -> tuple[MovementDTO, MovementDTO]:
+        """Mark in-store breakage: paired ``sellable -q`` and ``damaged +q`` sharing one ``ref_id``."""
+        target_store = store_id or self.default_store_id
+        clean_note = None if note is None or not note.strip() else note.strip()
+
+        with self.store.transaction() as conn:
+            prod = self._assert_product_for_stock_op(conn, sku)
+            qty_base = parse_positive_stock_qty(
+                prod,
+                quantity=quantity,
+                whole_sets=whole_sets,
+                loose_pieces=loose_pieces,
+                entry_unit=entry_unit,
+            )
+            ts_iso, _ = validate_transaction_timestamp(
+                conn, target_store, timestamp, tz_name=self.tz_name, now_override=now_override
+            )
+
+            current_sellable = self._get_status_balance_conn(
+                conn, store_id=target_store, sku=prod.sku, stock_status=StockStatus.SELLABLE.value
+            )
+            projected = current_sellable - qty_base
+            if projected < 0 and not (allow_negative_stock and clean_note):
+                cur_disp = format_stock_display(current_sellable, prod.unit_of_measure, prod.pieces_per_set)
+                proj_disp = format_stock_display(projected, prod.unit_of_measure, prod.pieces_per_set)
+                raise NegativeStockError(
+                    f"商品 {prod.sku}（{prod.name}）当前可售库存为 {cur_disp}，转损坏后将为 {proj_disp}（负库存）。"
+                    "如确认继续，请勾选允许负库存并填写原因备注。",
+                    shortages=[
+                        {
+                            "sku": prod.sku,
+                            "name": prod.name,
+                            "current_sellable_base": current_sellable,
+                            "projected_sellable_base": projected,
+                        }
+                    ],
+                )
+
+            shared_ref = f"DMG-{uuid.uuid4().hex[:10].upper()}"
+            ev_out = f"{shared_ref}-OUT"
+            ev_in = f"{shared_ref}-IN"
+            desc = f"转损坏：{clean_note}" if clean_note else "店内破损转损坏库存"
+
+            conn.execute(
+                """
+                INSERT INTO inventory_ledger (
+                    event_id, timestamp, store_id, sku, quantity_change,
+                    reason, stock_status, expiry_date, operator, ref_id,
+                    note, source, import_batch_id, is_synthetic
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL, 0)
+                """,
+                (
+                    ev_out,
+                    ts_iso,
+                    target_store,
+                    prod.sku,
+                    -qty_base,
+                    MovementReason.MANUAL_ADJUSTMENT.value,
+                    StockStatus.SELLABLE.value,
+                    operator,
+                    shared_ref,
+                    desc,
+                    source,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO inventory_ledger (
+                    event_id, timestamp, store_id, sku, quantity_change,
+                    reason, stock_status, expiry_date, operator, ref_id,
+                    note, source, import_batch_id, is_synthetic
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL, 0)
+                """,
+                (
+                    ev_in,
+                    ts_iso,
+                    target_store,
+                    prod.sku,
+                    qty_base,
+                    MovementReason.MANUAL_ADJUSTMENT.value,
+                    StockStatus.DAMAGED.value,
+                    operator,
+                    shared_ref,
+                    desc,
+                    source,
+                ),
+            )
+            return (
+                self._fetch_movement_conn(conn, ev_out),
+                self._fetch_movement_conn(conn, ev_in),
+            )
+
+    def record_damaged_writeoff(
+        self,
+        sku: str,
+        *,
+        quantity: int | float | str | Decimal | None = None,
+        whole_sets: int | float | str | Decimal | None = None,
+        loose_pieces: int | float | str | Decimal | None = None,
+        entry_unit: Literal["set", "piece", "base"] | None = None,
+        store_id: str | None = None,
+        timestamp: dt.datetime | str | None = None,
+        operator: str | None = None,
+        ref_id: str | None = None,
+        note: str | None = None,
+        source: str = RecordSource.MANUAL.value,
+        now_override: dt.datetime | None = None,
+    ) -> MovementDTO:
+        """Write off stock from ``damaged`` status ONLY; cannot exceed current damaged stock."""
+        target_store = store_id or self.default_store_id
+        clean_note = None if note is None or not note.strip() else note.strip()
+
+        with self.store.transaction() as conn:
+            prod = self._assert_product_for_stock_op(conn, sku, allow_inactive=True)
+            qty_base = parse_positive_stock_qty(
+                prod,
+                quantity=quantity,
+                whole_sets=whole_sets,
+                loose_pieces=loose_pieces,
+                entry_unit=entry_unit,
+            )
+            ts_iso, _ = validate_transaction_timestamp(
+                conn, target_store, timestamp, tz_name=self.tz_name, now_override=now_override
+            )
+
+            current_damaged = self._get_status_balance_conn(
+                conn, store_id=target_store, sku=prod.sku, stock_status=StockStatus.DAMAGED.value
+            )
+            if qty_base > current_damaged:
+                cur_disp = format_stock_display(current_damaged, prod.unit_of_measure, prod.pieces_per_set)
+                req_disp = format_stock_display(qty_base, prod.unit_of_measure, prod.pieces_per_set)
+                raise InsufficientDamagedStockError(
+                    f"商品 {prod.sku}（{prod.name}）报损数量（{req_disp}）不能超过当前损坏库存（{cur_disp}）。"
+                )
+
+            event_id = f"WO-{uuid.uuid4().hex[:12].upper()}"
+            conn.execute(
+                """
+                INSERT INTO inventory_ledger (
+                    event_id, timestamp, store_id, sku, quantity_change,
+                    reason, stock_status, expiry_date, operator, ref_id,
+                    note, source, import_batch_id, is_synthetic
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL, 0)
+                """,
+                (
+                    event_id,
+                    ts_iso,
+                    target_store,
+                    prod.sku,
+                    -qty_base,
+                    MovementReason.DAMAGED_WRITEOFF.value,
+                    StockStatus.DAMAGED.value,
+                    operator,
+                    ref_id,
+                    clean_note,
+                    source,
+                ),
+            )
+            return self._fetch_movement_conn(conn, event_id)
+
+    def record_manual_adjustment(
+        self,
+        sku: str,
+        *,
+        direction: Literal["in", "out"],
+        note: str,
+        quantity: int | float | str | Decimal | None = None,
+        whole_sets: int | float | str | Decimal | None = None,
+        loose_pieces: int | float | str | Decimal | None = None,
+        entry_unit: Literal["set", "piece", "base"] | None = None,
+        stock_status: str = StockStatus.SELLABLE.value,
+        expiry_date: dt.date | dt.datetime | str | None = None,
+        allow_negative_stock: bool = False,
+        store_id: str | None = None,
+        timestamp: dt.datetime | str | None = None,
+        operator: str | None = None,
+        ref_id: str | None = None,
+        source: str = RecordSource.MANUAL.value,
+        now_override: dt.datetime | None = None,
+    ) -> MovementDTO:
+        """Record a manual inventory adjustment (+/-). Note is required; expiry_date inbound only."""
+        clean_note = note.strip()
+        if not clean_note:
+            raise InventoryError("手动库存调整必须填写原因备注。", code="NOTE_REQUIRED")
+        if direction not in ("in", "out"):
+            raise InventoryError(
+                f"调整方向必须为 'in' 或 'out'，当前为 {direction!r}。", code="INVALID_DIRECTION"
+            )
+        if stock_status not in {e.value for e in StockStatus}:
+            raise InventoryError(
+                f"库存状态必须为 'sellable' 或 'damaged'，当前为 {stock_status!r}。",
+                code="INVALID_STOCK_STATUS",
+            )
+        try:
+            exp_str = validate_expiry_date(expiry_date)
+        except ValueError as exc:
+            raise InventoryError(
+                f"保质日期格式无效：{expiry_date!r}，请使用 YYYY-MM-DD 格式。",
+                code="INVALID_EXPIRY_DATE",
+            ) from exc
+
+        if direction == "out" and exp_str is not None:
+            raise InventoryError(
+                "保质日期仅允许在入库变动（direction='in'）中填写，出库调整不可填保质日期。",
+                code="EXPIRY_INBOUND_ONLY",
+            )
+
+        target_store = store_id or self.default_store_id
+        with self.store.transaction() as conn:
+            prod = self._assert_product_for_stock_op(conn, sku)
+            qty_base = parse_positive_stock_qty(
+                prod,
+                quantity=quantity,
+                whole_sets=whole_sets,
+                loose_pieces=loose_pieces,
+                entry_unit=entry_unit,
+            )
+            ts_iso, _ = validate_transaction_timestamp(
+                conn, target_store, timestamp, tz_name=self.tz_name, now_override=now_override
+            )
+
+            delta = qty_base if direction == "in" else -qty_base
+            if direction == "out":
+                current_bal = self._get_status_balance_conn(
+                    conn, store_id=target_store, sku=prod.sku, stock_status=stock_status
+                )
+                projected = current_bal - qty_base
+                if stock_status == StockStatus.DAMAGED.value and projected < 0:
+                    cur_disp = format_stock_display(current_bal, prod.unit_of_measure, prod.pieces_per_set)
+                    req_disp = format_stock_display(qty_base, prod.unit_of_measure, prod.pieces_per_set)
+                    raise InsufficientDamagedStockError(
+                        f"商品 {prod.sku}（{prod.name}）扣减损坏库存数量（{req_disp}）不能超过当前损坏库存（{cur_disp}）。"
+                    )
+                if stock_status == StockStatus.SELLABLE.value and projected < 0 and not allow_negative_stock:
+                    cur_disp = format_stock_display(current_bal, prod.unit_of_measure, prod.pieces_per_set)
+                    proj_disp = format_stock_display(projected, prod.unit_of_measure, prod.pieces_per_set)
+                    raise NegativeStockError(
+                        f"商品 {prod.sku}（{prod.name}）当前可售库存为 {cur_disp}，调整后将为 {proj_disp}（负库存）。"
+                        "如确认继续，请显式确认允许负库存。",
+                        shortages=[
+                            {
+                                "sku": prod.sku,
+                                "name": prod.name,
+                                "current_sellable_base": current_bal,
+                                "projected_sellable_base": projected,
+                            }
+                        ],
+                    )
+
+            event_id = f"ADJ-{uuid.uuid4().hex[:12].upper()}"
+            conn.execute(
+                """
+                INSERT INTO inventory_ledger (
+                    event_id, timestamp, store_id, sku, quantity_change,
+                    reason, stock_status, expiry_date, operator, ref_id,
+                    note, source, import_batch_id, is_synthetic
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0)
+                """,
+                (
+                    event_id,
+                    ts_iso,
+                    target_store,
+                    prod.sku,
+                    delta,
+                    MovementReason.MANUAL_ADJUSTMENT.value,
+                    stock_status,
+                    exp_str,
+                    operator,
+                    ref_id,
+                    clean_note,
+                    source,
+                ),
+            )
+            return self._fetch_movement_conn(conn, event_id)
+
+    def reverse_ledger_event(
+        self,
+        event_id: str,
+        *,
+        reason_note: str,
+        operator: str | None = None,
+        now_override: dt.datetime | None = None,
+    ) -> MovementDTO:
+        """Post a standalone reversing entry for a NON-SALES ledger movement ONLY.
+
+        Sales / gift / return / exchange movements MUST be reversed via
+        ``SalesService.void_order()`` to keep ``sales`` and ``inventory_ledger`` consistent.
+        """
+        clean_note = reason_note.strip()
+        if not clean_note:
+            raise InventoryError("冲销流水必须填写原因备注。", code="NOTE_REQUIRED")
+
+        with self.store.transaction() as conn:
+            orig = conn.execute(
+                "SELECT * FROM inventory_ledger WHERE event_id = ?", (event_id,)
+            ).fetchone()
+            if orig is None:
+                raise InventoryError(
+                    f"未找到库存流水 {event_id!r}。", code="LEDGER_EVENT_NOT_FOUND"
+                )
+
+            orig_reason = str(orig["reason"])
+            orig_ref = orig["ref_id"]
+
+            # Block standalone reversal of ANY sales-related movement
+            is_sales_reason = orig_reason in (
+                MovementReason.SALE.value,
+                MovementReason.GIFT_OUT.value,
+                MovementReason.RETURN.value,
+            )
+            is_linked_to_order = False
+            if orig_ref:
+                order_hit = conn.execute(
+                    "SELECT 1 FROM sales_orders WHERE order_ref = ? LIMIT 1", (orig_ref,)
+                ).fetchone()
+                sales_hit = conn.execute(
+                    "SELECT 1 FROM sales WHERE order_ref = ? LIMIT 1", (orig_ref,)
+                ).fetchone()
+                is_linked_to_order = (order_hit is not None) or (sales_hit is not None)
+
+            if is_sales_reason or is_linked_to_order:
+                raise NonReversibleLedgerError(
+                    "销售、赠品、退货或换货产生的库存流水禁止单独冲销，请使用「整单作废」功能。",
+                    code="SALES_REVERSAL_USE_VOID",
+                )
+
+            if orig_reason == MovementReason.OPENING_BALANCE.value:
+                raise NonReversibleLedgerError(
+                    "期初库存流水不可单独冲销，请通过盘点调整更正差异。",
+                    code="OPENING_BALANCE_NOT_REVERSIBLE",
+                )
+
+            rev_ref = f"REV:{event_id}"
+            already = conn.execute(
+                "SELECT 1 FROM inventory_ledger WHERE ref_id = ? LIMIT 1", (rev_ref,)
+            ).fetchone()
+            if already is not None:
+                raise NonReversibleLedgerError(
+                    f"库存流水 {event_id!r} 已经冲销过，不能重复冲销。",
+                    code="ALREADY_REVERSED",
+                )
+
+            ts_iso, _ = validate_transaction_timestamp(
+                conn,
+                str(orig["store_id"]),
+                None,
+                tz_name=self.tz_name,
+                now_override=now_override,
+            )
+            rev_event_id = f"REV-{uuid.uuid4().hex[:12].upper()}"
+            conn.execute(
+                """
+                INSERT INTO inventory_ledger (
+                    event_id, timestamp, store_id, sku, quantity_change,
+                    reason, stock_status, expiry_date, operator, ref_id,
+                    note, source, import_batch_id, is_synthetic
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL, 0)
+                """,
+                (
+                    rev_event_id,
+                    ts_iso,
+                    str(orig["store_id"]),
+                    str(orig["sku"]),
+                    -int(orig["quantity_change"]),
+                    MovementReason.MANUAL_ADJUSTMENT.value,
+                    str(orig["stock_status"]),
+                    operator,
+                    rev_ref,
+                    f"REVERSAL of {event_id}: {clean_note}",
+                    RecordSource.MANUAL.value,
+                ),
+            )
+            return self._fetch_movement_conn(conn, rev_event_id)

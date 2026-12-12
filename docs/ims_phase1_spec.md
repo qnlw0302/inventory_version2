@@ -197,14 +197,32 @@ BEGIN
     SELECT RAISE(ABORT, 'inventory_ledger is append-only; DELETE is prohibited');
 END;
 
--- 5. Sales (atomic with inventory_ledger on manual entry & void order)
---    quantity_base is INTEGER base units; line_total is authoritative (0 for gifts).
+-- 5a. Sales Orders Header (client-generated order_ref PRIMARY KEY enforces idempotency)
+CREATE TABLE IF NOT EXISTS sales_orders (
+    order_ref          TEXT PRIMARY KEY,
+    store_id           TEXT NOT NULL DEFAULT 'MAIN_STORE',
+    order_type         TEXT NOT NULL CHECK (order_type IN ('sale', 'gift', 'return', 'exchange', 'mixed')),
+    timestamp          TEXT NOT NULL,
+    date               TEXT NOT NULL,
+    exchange_ref       TEXT,
+    original_order_ref TEXT REFERENCES sales_orders(order_ref),
+    operator           TEXT,
+    note               TEXT,
+    source             TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'import', 'system')),
+    voided_at          TEXT,
+    void_reason        TEXT,
+    created_at         TEXT NOT NULL
+);
+
+-- 5b. Sales Lines (atomic with inventory_ledger on manual entry & void order)
+--     quantity_base is INTEGER base units; line_total is authoritative (0 for gifts).
 CREATE TABLE IF NOT EXISTS sales (
     sale_id            TEXT PRIMARY KEY,
     date               TEXT NOT NULL,    -- YYYY-MM-DD derived strictly from local timestamp
     timestamp          TEXT NOT NULL,    -- ISO-8601 local time (+08:00)
     order_ref          TEXT NOT NULL,    -- groups multi-line manual orders
     exchange_ref       TEXT,             -- shared ref linking return + replacement of an exchange
+    original_order_ref TEXT,             -- optional original order_ref for returns (enforces return limit)
     store_id           TEXT NOT NULL DEFAULT 'MAIN_STORE',
     sku                TEXT NOT NULL REFERENCES products(sku),
     quantity_base      INTEGER NOT NULL CHECK (quantity_base >= 0),
