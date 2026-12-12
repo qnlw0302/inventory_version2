@@ -121,13 +121,32 @@ BEGIN
     SELECT RAISE(ABORT, 'inventory_ledger is append-only; DELETE is prohibited');
 END;
 
--- 5. Sales (atomic with inventory_ledger on manual entry & void order)
+-- 5a. Sales Orders Header (client-generated order_ref PRIMARY KEY enforces idempotency)
+CREATE TABLE IF NOT EXISTS sales_orders (
+    order_ref          TEXT PRIMARY KEY,
+    store_id           TEXT NOT NULL DEFAULT 'MAIN_STORE',
+    order_type         TEXT NOT NULL CHECK (order_type IN ('sale', 'gift', 'return', 'exchange', 'mixed')),
+    timestamp          TEXT NOT NULL,
+    date               TEXT NOT NULL,
+    exchange_ref       TEXT,
+    original_order_ref TEXT REFERENCES sales_orders(order_ref),
+    operator           TEXT,
+    note               TEXT,
+    source             TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'import', 'system')),
+    voided_at          TEXT,
+    void_reason        TEXT,
+    created_at         TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sales_orders_store_date ON sales_orders(store_id, date);
+
+-- 5b. Sales Lines (atomic with inventory_ledger on manual entry & void order)
 CREATE TABLE IF NOT EXISTS sales (
     sale_id            TEXT PRIMARY KEY,
     date               TEXT NOT NULL,
     timestamp          TEXT NOT NULL,
     order_ref          TEXT NOT NULL,
     exchange_ref       TEXT,
+    original_order_ref TEXT,
     store_id           TEXT NOT NULL DEFAULT 'MAIN_STORE',
     sku                TEXT NOT NULL REFERENCES products(sku),
     quantity_base      INTEGER NOT NULL CHECK (quantity_base >= 0),
@@ -151,6 +170,7 @@ CREATE TABLE IF NOT EXISTS sales (
 CREATE INDEX IF NOT EXISTS idx_sales_store_sku_date ON sales(store_id, sku, date);
 CREATE INDEX IF NOT EXISTS idx_sales_order_ref ON sales(order_ref);
 CREATE INDEX IF NOT EXISTS idx_sales_exchange_ref ON sales(exchange_ref);
+CREATE INDEX IF NOT EXISTS idx_sales_original_order_ref ON sales(original_order_ref);
 
 -- 6. Stocktakes & Lines
 CREATE TABLE IF NOT EXISTS stocktakes (
@@ -274,12 +294,22 @@ class SQLiteStore:
         return conn
 
     def initialize(self) -> None:
-        """Create all tables, indexes, and mandatory append-only triggers."""
+        """Create all tables, indexes, mandatory append-only triggers, and additive column migrations."""
         conn = self.connect()
         try:
             conn.execute("PRAGMA journal_mode = WAL;")
             conn.executescript(SCHEMA_DDL)
-            # executescript resets nothing, but re-assert foreign_keys for clarity
+            # Safe additive column migrations for DBs created before I3
+            prod_cols = {
+                str(r["name"]) for r in conn.execute("PRAGMA table_info(products)").fetchall()
+            }
+            if "note" not in prod_cols:
+                conn.execute("ALTER TABLE products ADD COLUMN note TEXT;")
+            sales_cols = {
+                str(r["name"]) for r in conn.execute("PRAGMA table_info(sales)").fetchall()
+            }
+            if "original_order_ref" not in sales_cols:
+                conn.execute("ALTER TABLE sales ADD COLUMN original_order_ref TEXT;")
             conn.execute("PRAGMA foreign_keys = ON;")
         finally:
             conn.close()
